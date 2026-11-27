@@ -9,12 +9,14 @@ $flag = "--remote-debugging-port=$Port"
 
 $roots = @(
   "$env:USERPROFILE\Desktop",
-  "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
+  "$env:APPDATA\Microsoft\Windows\Start Menu\Programs",
+  "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar",
+  "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu"
 ) | Where-Object { Test-Path $_ }
 
-$shortcuts = foreach ($r in $roots) {
+$shortcuts = @(foreach ($r in $roots) {
   Get-ChildItem -Path $r -Recurse -Filter '*T3 Code*.lnk' -ErrorAction SilentlyContinue
-}
+}) | Sort-Object -Property FullName -Unique
 
 if (-not $shortcuts) {
   Write-Host 'No T3 Code shortcuts (.lnk) found in Desktop or Start Menu.' -ForegroundColor Yellow

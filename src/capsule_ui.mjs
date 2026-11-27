@@ -320,7 +320,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     const UUID_GLOBAL = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
     function extractThreadId() {
-      const matches = location.pathname.match(UUID_GLOBAL);
+      const matches = (location.pathname + ' ' + location.hash).match(UUID_GLOBAL);
       return matches && matches.length ? matches[matches.length - 1] : '';
     }
 
