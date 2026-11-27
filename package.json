@@ -1,0 +1,14 @@
+{
+  "name": "t3code-capsule",
+  "version": "0.1.0",
+  "description": "Zero-dependency CDP bottom capsule & nested telemetry/quota popovers for T3 Code",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/injector.mjs",
+    "test": "node test/verify.mjs"
+  }
+}

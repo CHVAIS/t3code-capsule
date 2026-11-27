@@ -1,0 +1,16 @@
+{
+  "language": "en",
+  "showSpeed": true,
+  "speedEffects": true,
+  "showCacheWarnings": true,
+  "cacheWarnMin": 3,
+  "cacheColdMin": 4,
+  "showContextWarnings": true,
+  "quotaIndicator": "ring",
+  "enableAntigravityCdpBridge": true,
+  "quotaUrl": "",
+  "quotaToken": "",
+  "httpBridgePort": 47831,
+  "t3CdpPort": 0,
+  "pollIntervalMs": 1000
+}
