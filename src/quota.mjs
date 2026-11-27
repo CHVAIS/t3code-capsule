@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
-import { resolveAntigravityDevToolsPortFile } from './paths.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { resolveAntigravityDevToolsPortFile, resolvePackageRoot } from './paths.mjs';
 
 const QUOTA_CACHE_TTL_MS = 15_000;
 const STALE_LIMIT_MS = 120_000;
+const DISK_CACHE_LIMIT_MS = 6 * 3600_000;
 
 export function normalizeGroups(rawGroups) {
   if (!Array.isArray(rawGroups)) return [];
@@ -235,10 +237,31 @@ export async function fetchAntigravityCdpQuota(portFile = resolveAntigravityDevT
   }
 }
 
-export function createQuotaProvider(config, antigravityPortFile = resolveAntigravityDevToolsPortFile()) {
-  let cached = null;
+export function createQuotaProvider(
+  config,
+  antigravityPortFile = resolveAntigravityDevToolsPortFile(),
+  cacheFile = join(resolvePackageRoot(), '.quota-cache.json')
+) {
+  let cached = (() => {
+    try {
+      const raw = JSON.parse(readFileSync(cacheFile, 'utf8'));
+      const groups = normalizeGroups(raw?.groups);
+      const at = Number(raw?.at) || 0;
+      if (groups.length > 0 && at > 0 && Date.now() - at < DISK_CACHE_LIMIT_MS) {
+        return { groups, at, source: String(raw?.source || 'disk-cache') };
+      }
+    } catch {}
+    return null;
+  })();
   let lastFetchMs = 0;
   let inFlight = null;
+
+  function saveCache(next) {
+    cached = next;
+    try {
+      writeFileSync(cacheFile, JSON.stringify(next), 'utf8');
+    } catch {}
+  }
 
   async function refresh() {
     const now = Date.now();
@@ -250,7 +273,7 @@ export function createQuotaProvider(config, antigravityPortFile = resolveAntigra
         if (res.ok) {
           const groups = normalizeFromHttp(await res.json());
           if (groups.length > 0) {
-            cached = { groups, at: now, source: 'http' };
+            saveCache({ groups, at: now, source: 'http' });
             lastFetchMs = now;
             return;
           }
@@ -263,7 +286,7 @@ export function createQuotaProvider(config, antigravityPortFile = resolveAntigra
     if (config.enableAntigravityCdpBridge !== false) {
       const groups = await fetchAntigravityCdpQuota(antigravityPortFile);
       if (Array.isArray(groups) && groups.length > 0) {
-        cached = { groups, at: now, source: 'antigravity-cdp' };
+        saveCache({ groups, at: now, source: 'antigravity-cdp' });
         lastFetchMs = now;
         return;
       }
@@ -289,6 +312,14 @@ export function createQuotaProvider(config, antigravityPortFile = resolveAntigra
       const nativeGroups = normalizeFromT3Native(nativeAccounts);
       if (nativeGroups.length > 0) {
         return { groups: nativeGroups, source: 't3-native', at: now, stale: false };
+      }
+      if (cached && now - cached.at < DISK_CACHE_LIMIT_MS) {
+        return {
+          groups: cached.groups,
+          source: cached.source,
+          at: cached.at,
+          stale: true,
+        };
       }
       return { groups: [], source: 'none', at: 0, stale: false };
     },

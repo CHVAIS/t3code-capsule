@@ -1,6 +1,7 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildRuntimeBundle } from './capsule_ui.mjs';
 import {
@@ -133,7 +134,8 @@ async function listT3Pages(port) {
   }
 }
 
-export async function runInjector() {
+export async function runInjector(argv = process.argv.slice(2)) {
+  const ensureT3 = argv.includes('--ensure-t3');
   const rootDir = resolvePackageRoot();
   const config = loadConfig(rootDir);
   const userDataDir = resolveT3UserDataDir();
@@ -144,7 +146,48 @@ export async function runInjector() {
   const quotaProvider = createQuotaProvider(config, agyPortFile);
   const clients = new Map();
   let lastNotice = '';
+  let lastLaunchAttemptMs = 0;
   let lastSummary = { cdp: 'init', pages: 0, threadId: '' };
+
+  function maybeEnsureWindowsT3() {
+    if (!ensureT3 || process.platform !== 'win32') return;
+    const now = Date.now();
+    if (now - lastLaunchAttemptMs < 25_000) return;
+    const exe = join(process.env.LOCALAPPDATA || '', 'Programs', 't3code', 'T3 Code (Beta).exe');
+    if (!existsSync(exe)) return;
+    lastLaunchAttemptMs = now;
+    try {
+      const psCheck = `
+        $p = Get-CimInstance Win32_Process -Filter "Name = 'T3 Code (Beta).exe'" |
+             Where-Object { $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*server.asar*' }
+        if (-not $p) { 'stopped' }
+        elseif ($p.CommandLine -match '--remote-debugging-port=') { 'has-flag' }
+        else {
+          $p | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+          Start-Sleep -Milliseconds 1500
+          Get-Process 'T3 Code (Beta)' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Milliseconds 800
+          'restarted'
+        }
+      `;
+      const state = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCheck], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10_000,
+      }).trim().split(/\r?\n/).pop();
+      if (state === 'stopped' || state === 'restarted') {
+        console.log(`[t3code-capsule] Launching T3 Code with --remote-debugging-port=0 (${state})...`);
+        const child = spawn(exe, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        child.unref();
+      }
+    } catch (err) {
+      console.warn('[t3code-capsule] Auto-launch skipped:', err.message);
+    }
+  }
 
   const bridge = config.httpBridgePort > 0
     ? startHttpBridge({
@@ -174,6 +217,7 @@ export async function runInjector() {
       lastSummary.pages = pages.length;
 
       if (status !== 'ok') {
+        maybeEnsureWindowsT3();
         const msg = `[t3code-capsule] Waiting for T3 Code CDP (${status}). Run setup script and relaunch T3 Code from shortcut.`;
         if (lastNotice !== msg) { console.log(msg); lastNotice = msg; }
         for (const [id, c] of clients) { c.close(); clients.delete(id); }

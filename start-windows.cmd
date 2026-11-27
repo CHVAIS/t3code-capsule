@@ -7,5 +7,5 @@ if errorlevel 1 (
   exit /b 1
 )
 cd /d "%~dp0"
-node src\injector.mjs
+node src\injector.mjs --ensure-t3 %*
 pause

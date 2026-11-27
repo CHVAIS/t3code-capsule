@@ -1,4 +1,4 @@
-export const UI_VERSION = 1;
+export const UI_VERSION = 2;
 
 export function buildPresentationCode() {
   return `(() => {
@@ -335,7 +335,12 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       for (const footer of document.querySelectorAll('[data-chat-composer-footer="true"]')) {
         if (!isVisible(footer)) continue;
         const controls = footer.querySelector('[data-chat-composer-controls="footer"]');
-        if (controls) return { footer, controls };
+        if (controls) return { footer, controls, mode: 'footer' };
+      }
+      for (const resting of document.querySelectorAll('[data-chat-composer-resting-controls="true"]')) {
+        if (resting.inert || resting.getAttribute('aria-hidden') === 'true') continue;
+        if (!isVisible(resting)) continue;
+        return { footer: resting, controls: resting, mode: 'resting' };
       }
       return null;
     }
@@ -405,7 +410,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     function mountAndRender(payload) {
       const target = findFooter();
       if (!target) { unmount(); return false; }
-      const { controls } = target;
+      const { controls, mode } = target;
       let host = document.getElementById('t3-capsule-host');
       if (!host) {
         host = document.createElement('div');
@@ -420,7 +425,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         shadow.append(style, strip);
         wireInteractions(shadow, strip);
       }
-      if (host.parentElement !== controls.parentElement || host.previousElementSibling !== controls) {
+      if (mode === 'resting') {
+        if (host.parentElement !== controls || controls.lastElementChild !== host) {
+          controls.appendChild(host);
+        }
+      } else if (host.parentElement !== controls.parentElement || host.previousElementSibling !== controls) {
         controls.insertAdjacentElement('afterend', host);
       }
       if (!payload) return true;
@@ -558,11 +567,23 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     globalThis.__t3CapsuleDeck?.dispose?.();
     let lastPayload = null;
     const obs = new MutationObserver(() => {
-      if (lastPayload && findFooter() && !document.getElementById('t3-capsule-host')) {
-        mountAndRender(lastPayload);
-      }
+      if (!lastPayload) return;
+      const t = findFooter();
+      if (!t) return;
+      const h = document.getElementById('t3-capsule-host');
+      const mountedOk = h && (t.mode === 'resting'
+        ? (h.parentElement === t.controls && t.controls.lastElementChild === h)
+        : (h.parentElement === t.controls.parentElement && h.previousElementSibling === t.controls));
+      if (!mountedOk) mountAndRender(lastPayload);
     });
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+    if (document.body) {
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'inert', 'aria-hidden'],
+      });
+    }
 
     globalThis.__t3CapsuleDeck = {
       owner: OWNER,
