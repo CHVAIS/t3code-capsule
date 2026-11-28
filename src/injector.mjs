@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -224,9 +224,26 @@ export function startHttpBridge({
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'Not found' }));
   });
+  let retryTimer = null;
+  let closedByUs = false;
   server.on('error', err => {
     console.warn(`[t3code-capsule] HTTP bridge skipped (${err.code || err.message})`);
+    // A superseded/older instance may still hold the port for a moment during a
+    // hot restart; keep retrying so the surviving instance regains the bridge.
+    if (err.code === 'EADDRINUSE' && !closedByUs && !retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!closedByUs && !server.listening) server.listen(port, '127.0.0.1');
+      }, 15_000);
+      retryTimer.unref?.();
+    }
   });
+  const origClose = server.close.bind(server);
+  server.close = cb => {
+    closedByUs = true;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    return server.listening ? origClose(cb) : (cb?.(), server);
+  };
   server.listen(port, '127.0.0.1');
   return server;
 }
@@ -487,9 +504,10 @@ export async function runInjector(argv = process.argv.slice(2)) {
     try {
       const psInspect = `
         $p = Get-CimInstance Win32_Process -Filter "Name LIKE 'T3 Code%.exe'" |
-             Where-Object { $_.Name -notlike 'Uninstall*' -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*server.asar*' } |
+             Where-Object { $_.Name -notmatch 'Uninstall|Setup|Update|Installer' -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*server.asar*' } |
              Select-Object -First 1
-        if (-not $p) { 'stopped' }
+        if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(T3[ -]?Code).*(Setup|Update|Installer)' }) { 'updating' }
+        elseif (-not $p) { 'stopped' }
         elseif ($p.CommandLine -match '--remote-debugging-port=') { 'has-flag' }
         else { 'flagless' }
       `;
@@ -499,7 +517,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
         timeout: 10_000,
       }).trim().split(/\r?\n/).pop();
 
-      if (probe === 'has-flag') return;
+      if (probe === 'has-flag' || probe === 'updating') return;
       if (probe === 'stopped' && !ensureT3) return;
       if (probe === 'flagless' && hasActiveT3Runs(userDataDir)) return;
 
@@ -508,10 +526,10 @@ export async function runInjector(argv = process.argv.slice(2)) {
       if (probe === 'flagless') {
         const escapedProc = procBase.replace(/'/g, "''");
         const psStop = `
-          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notlike 'Uninstall*' } | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notmatch 'Uninstall|Setup|Update|Installer' } | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }
           Start-Sleep -Milliseconds 1500
           Get-Process -Name '${escapedProc}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notlike 'Uninstall*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notmatch 'Uninstall|Setup|Update|Installer' } | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Milliseconds 800
           'restarted'
         `;
@@ -818,6 +836,11 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
         }
       }
+    } catch (err) {
+      // Never let one bad tick (SQLite busy at boot, CDP hiccup, etc.) become an
+      // unhandled rejection that silently kills the hidden autostart process.
+      const msg = `[t3code-capsule] tick error: ${err?.stack || err?.message || err}`;
+      if (lastNotice !== msg) { console.warn(msg); lastNotice = msg; }
     } finally {
       busy = false;
     }
@@ -844,6 +867,35 @@ export async function runInjector(argv = process.argv.slice(2)) {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
+// Hidden autostart (wscript, no console): persist logs to capsule.log (1 MB
+// rotation, gitignored) and keep the process alive on stray errors, because
+// nothing restarts it once it dies until the next Windows logon.
+function installBackgroundSafety(rootDir) {
+  // wscript window-style 0 still gives node a hidden console (isTTY=true), so
+  // always tee to the file rather than gating on TTY.
+  {
+    const logPath = join(rootDir, 'capsule.log');
+    try {
+      if (existsSync(logPath) && statSync(logPath).size > 1_000_000) renameSync(logPath, logPath + '.1');
+    } catch {}
+    let written = 0;
+    for (const level of ['log', 'warn', 'error']) {
+      const orig = console[level].bind(console);
+      console[level] = (...args) => {
+        try { orig(...args); } catch {}
+        if (written > 5_000_000) return;
+        try {
+          const line = `${new Date().toISOString()} ${level.toUpperCase()} ${args.map(a => (typeof a === 'string' ? a : (a?.stack || JSON.stringify(a)))).join(' ')}\n`;
+          written += line.length;
+          appendFileSync(logPath, line, 'utf8');
+        } catch {}
+      };
+    }
+  }
+  process.on('uncaughtException', err => console.error('[t3code-capsule] uncaughtException:', err?.stack || String(err)));
+  process.on('unhandledRejection', err => console.error('[t3code-capsule] unhandledRejection:', err?.stack || String(err)));
+}
+
 const isEntry = (() => {
   try {
     return Boolean(process.argv[1]) && pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url;
@@ -851,4 +903,7 @@ const isEntry = (() => {
     return false;
   }
 })();
-if (isEntry) void runInjector();
+if (isEntry) {
+  installBackgroundSafety(resolvePackageRoot());
+  void runInjector();
+}
