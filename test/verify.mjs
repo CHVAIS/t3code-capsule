@@ -447,7 +447,9 @@ try {
 
   // 6. Runtime bundle syntax, adapter diagnostics & preview HTML check
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 11);
+  assert.equal(UI_VERSION, 12);
+  assert.ok(bundle.code.includes('loopGuard') && bundle.code.includes('o.contains(s)'),
+    'Runtime bundle must include the remount-loop circuit breaker and nested-shell filter');
   assert.doesNotThrow(() => new Function(bundle.code), 'Runtime bundle must parse with zero syntax errors');
   assert.ok(
     bundle.code.includes('data-side-chat-pane') &&

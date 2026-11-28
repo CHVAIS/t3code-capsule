@@ -22,7 +22,7 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 1. **Zero-Intrusive External CDP Sidecar (No `asar` Patching, Zero `node_modules`)**:
    - Do **not** modify `app.asar` or `server.asar` (survives T3 Code auto-updates) and install **zero** npm dependencies.
    - Use pure Node.js `>=22.5` built-ins (`node:sqlite`, `WebSocket`, `fetch`, `node:http`, `node:crypto`) to attach to T3 Code via Chrome DevTools Protocol (`DevToolsActivePort`) and inject isolated **Shadow DOM** hosts for both composer bottom strips (`#t3-capsule-host`) and the right-side `agy-capsule` sidebar (`#t3-capsule-sidebar-host`).
-2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 11`)**:
+2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 12`)**:
    - Keep T3 Code's native model selector untouched on the left, followed immediately by two interactive pills:
      - **Context, Cache & Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline; nested hover/click popover shows `cache XX%` (fresh/warning/cold), `used / max` tokens, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), and `TTFT–duration` + `tok/s` (holding speed tier color for 15s after completion when `speedEffects !== false`).
      - **Quota Pill (`5h XX%` + `weekly XX%`)**: Matches the active model's pool (`Gemini`, `Claude`, `Codex`) on the bar; nested hover/click popover shows active account label, model pools with `5 hours` / `weekly` SVG rings or bars & reset countdowns, and any `Cooldown (other accounts)` entries.
@@ -58,6 +58,7 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 
 1. **Multi-Composer & Dual Composer Modes (`resting` vs `footer` + `/btw` `[data-side-chat-pane]`)**:
    - Track `[data-slot="composer-shell"]` via `WeakMap` (`slotId`); support both `[data-chat-composer-footer="true"]` and `[data-chat-composer-resting-controls="true"]`; extract each shell's own `activeThreadId` and `modelSelection` from React Fiber (never fall back a `/btw` side-pane composer to `location.hash`).
+   - **Renderer-freeze guard (v10 incident)**: `qAll()` is priority-first-match, never a union of selectors; drop shells nested inside another matched shell; dedupe by `seenControls`; coalesce `MutationObserver`/`resize` via `requestAnimationFrame`; keep the `loopGuard` circuit breaker (>20 remounts / 2s → pause layout sync with 2s→60s backoff, exposed in `diagnose().loopGuard`). Two slots sharing one `controls` node caused an infinite remount loop that froze T3 Code at 100% CPU.
 2. **Right-Side Panel Coexistence (`#t3-capsule-tab` vs `#t3-capsule-right-dock`)**:
    - When `[data-workspace-area="panel"]` is open, inject `#t3-capsule-tab` politely (`capsuleTabActive = false` initially when side-chat/native tab is active). When closed, mount resizable `<aside id="t3-capsule-right-dock">` and account for `.wco` topbar inset on Windows.
    - Use `.sidebar-root[data-*]` selectors inside the sidebar `ShadowRoot` (never `document.body`).

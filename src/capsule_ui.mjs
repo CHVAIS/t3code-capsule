@@ -5,7 +5,7 @@ import {
 } from './sidebar_ui.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 
-export const UI_VERSION = 11;
+export const UI_VERSION = 12;
 
 export function buildPresentationCode() {
   return `(() => {
@@ -649,7 +649,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     }
 
     function findComposers() {
-      const shells = qAll(document, ADAPTER.selectors.composerShells);
+      // Drop shells nested inside another matched shell (v10 freeze guard: an outer
+      // composer-shell and its inner form must never become two slots).
+      const shells = qAll(document, ADAPTER.selectors.composerShells)
+        .filter((s, _i, all) => !all.some(o => o !== s && o.contains(s)));
       const seenControls = new Set();
       const out = [];
       for (const shell of shells) {
@@ -1329,12 +1332,37 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           if (!activeSlots.has(slotId)) { needsSync = true; break; }
         }
       }
-      if (needsSync) mountAndRenderBottom(latestPayload);
+      if (needsSync) {
+        // Remount-loop circuit breaker: a healthy page remounts a few times per
+        // navigation. If we remount more than LOOP_MAX times inside LOOP_WINDOW_MS,
+        // two mounts are fighting each other; pause the observer with backoff
+        // instead of freezing the renderer.
+        const now = Date.now();
+        loopGuard.stamps = loopGuard.stamps.filter(t => now - t < LOOP_WINDOW_MS);
+        loopGuard.stamps.push(now);
+        if (loopGuard.stamps.length > LOOP_MAX) {
+          loopGuard.trips++;
+          loopGuard.stamps = [];
+          loopGuard.pausedUntil = now + Math.min(60_000, 2000 * 2 ** Math.min(loopGuard.trips - 1, 5));
+          try { console.warn('[t3-capsule] remount loop detected; pausing layout sync until', new Date(loopGuard.pausedUntil).toISOString()); } catch {}
+          return;
+        }
+        mountAndRenderBottom(latestPayload);
+      }
     };
 
+    const LOOP_WINDOW_MS = 2000;
+    const LOOP_MAX = 20;
+    const loopGuard = { stamps: [], trips: 0, pausedUntil: 0 };
     let layoutScheduled = false;
+    let pauseTimer = 0;
     const scheduleCheckLayout = () => {
       if (layoutScheduled) return;
+      const wait = loopGuard.pausedUntil - Date.now();
+      if (wait > 0) {
+        if (!pauseTimer) pauseTimer = setTimeout(() => { pauseTimer = 0; scheduleCheckLayout(); }, wait + 50);
+        return;
+      }
       layoutScheduled = true;
       requestAnimationFrame(() => {
         layoutScheduled = false;
@@ -1504,11 +1532,13 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           fiber,
           composerCount: composers.length,
           rightPanelMode: currentRightMode,
+          loopGuard: { trips: loopGuard.trips, paused: loopGuard.pausedUntil > Date.now() },
           candidates,
         };
       },
       dispose() {
         obs.disconnect();
+        if (pauseTimer) clearTimeout(pauseTimer);
         window.removeEventListener('resize', scheduleCheckLayout);
         unmountAll();
         if (globalThis.__t3CapsuleDeck?.owner === OWNER) delete globalThis.__t3CapsuleDeck;
