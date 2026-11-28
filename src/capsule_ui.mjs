@@ -5,7 +5,7 @@ import {
 } from './sidebar_ui.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 
-export const UI_VERSION = 12;
+export const UI_VERSION = 13;
 
 export function buildPresentationCode() {
   return `(() => {
@@ -1356,6 +1356,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     const loopGuard = { stamps: [], trips: 0, pausedUntil: 0 };
     let layoutScheduled = false;
     let pauseTimer = 0;
+    let lastLayoutAt = 0;
+    // Throttle: streaming agent output mutates the DOM constantly; checking at
+    // most every LAYOUT_MIN_MS keeps the renderer responsive during long runs.
+    const LAYOUT_MIN_MS = 150;
     const scheduleCheckLayout = () => {
       if (layoutScheduled) return;
       const wait = loopGuard.pausedUntil - Date.now();
@@ -1364,22 +1368,30 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         return;
       }
       layoutScheduled = true;
-      requestAnimationFrame(() => {
+      const delay = Math.max(0, LAYOUT_MIN_MS - (Date.now() - lastLayoutAt));
+      setTimeout(() => requestAnimationFrame(() => {
         layoutScheduled = false;
-        checkLayout();
-      });
+        lastLayoutAt = Date.now();
+        try { checkLayout(); } catch (e) { try { console.warn('[t3-capsule] layout error', e); } catch {} }
+      }), delay);
     };
 
     const obs = new MutationObserver(scheduleCheckLayout);
     window.addEventListener('resize', scheduleCheckLayout);
-    if (document.body) {
+    const startObserving = () => {
+      if (!document.body) return false;
       obs.observe(document.body, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['class', 'inert', 'aria-hidden'],
       });
-    }
+      scheduleCheckLayout();
+      return true;
+    };
+    // Early boot: injection can land before <body> exists; attach once it does
+    // so the capsule still appears on first launch.
+    if (!startObserving()) document.addEventListener('DOMContentLoaded', startObserving, { once: true });
 
     globalThis.__t3CapsuleDeck = {
       owner: OWNER,

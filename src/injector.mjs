@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
@@ -393,22 +393,30 @@ export function createAutoCompactController({
   };
 }
 
+// Flagless T3 Code is auto-restarted only within this window after it starts
+// (and only when idle); after that we only log a hint, never close the window.
+export const FLAGLESS_RESTART_WINDOW_MS = 60_000;
+export const RESTART_COOLDOWN_MS = 10 * 60_000;
+export const SHORTCUT_RECHECK_MS = 5 * 60_000;
+
+// Fail-safe: any uncertainty (DB missing/locked/renamed schema) counts as "busy"
+// so the flagless-relaunch path can never kill T3 Code in the middle of a task.
 function hasActiveT3Runs(userDataDir) {
   const dbPath = resolveT3StateDbPath(userDataDir);
-  if (!existsSync(dbPath)) return false;
+  if (!existsSync(dbPath)) return true;
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     const { tables, present } = resolveT3SqliteTables(db);
-    if (!present.has(tables.runs)) return false;
+    if (!present.has(tables.runs)) return true;
     const row = db
       .prepare(
-        `SELECT count(*) AS n FROM "${tables.runs}" WHERE status IN ('running','starting','preparing','queued')`
+        `SELECT count(*) AS n FROM "${tables.runs}" WHERE status IN ('running','starting','preparing','queued','waiting')`
       )
       .get();
     return Number(row?.n || 0) > 0;
   } catch {
-    return false;
+    return true;
   } finally {
     try { db?.close(); } catch {}
   }
@@ -440,6 +448,12 @@ export async function runInjector(argv = process.argv.slice(2)) {
   let lastNotice = '';
   let lastLaunchAttemptMs = 0;
   let lastShortcutCheckMs = 0;
+  let shortcutRepairInFlight = false;
+  let lastInstallSig = '';
+  try {
+    lastInstallSig = String(JSON.parse(readFileSync(join(rootDir, '.t3-install-state.json'), 'utf8'))?.signature || '');
+  } catch {}
+  let lastRestartMs = 0;
   let antigravityAutoLaunched = false;
   let lastSummary = { cdp: 'init', pages: 0, threadId: '', composers: 0, autoCompactEvents: 0, lastAutoCompact: null };
 
@@ -455,43 +469,48 @@ export async function runInjector(argv = process.argv.slice(2)) {
     return config;
   }
 
+  // Keeps every T3 Code entry point (Desktop / Start Menu / pinned TaskBar &
+  // StartMenu .lnk) carrying --remote-debugging-port so the capsule always
+  // follows T3 Code. Only .lnk files are touched (never the running app), it
+  // runs asynchronously (never blocks tick()), and is idempotent: shortcuts
+  // that already carry the flag are left untouched. Re-checks every 5 min and
+  // immediately after a T3 Code update (installers often rewrite shortcuts).
   function maybeAutoRepairWindowsShortcuts() {
-    if (process.platform !== 'win32') return;
+    if (process.platform !== 'win32' || shortcutRepairInFlight) return;
     const now = Date.now();
-    if (lastShortcutCheckMs > 0 && now - lastShortcutCheckMs < 10 * 60_000) return;
-    lastShortcutCheckMs = now;
     const exe = resolveT3WindowsExecutable();
-    if (!exe) return;
-    const asarPath = resolveT3AsarPath('win32');
+    const asarPath = exe ? resolveT3AsarPath('win32') : '';
     const t3Version = asarPath ? readAsarPackageVersion(asarPath) : '';
-    const sig = `${exe.path}|${exe.size}|${Math.trunc(exe.mtimeMs)}|${t3Version}`;
-    const statePath = join(rootDir, '.t3-install-state.json');
-    let prevSig = '';
-    try {
-      prevSig = String(JSON.parse(readFileSync(statePath, 'utf8'))?.signature || '');
-    } catch {}
-
-    if (!prevSig) {
-      try {
-        writeFileSync(statePath, JSON.stringify({ signature: sig, t3Version, checkedAt: new Date(now).toISOString() }, null, 2) + '\n', 'utf8');
-      } catch {}
-      return;
-    }
-    if (prevSig === sig) return;
+    const sig = exe ? `${exe.path}|${exe.size}|${Math.trunc(exe.mtimeMs)}|${t3Version}` : '';
+    const updated = Boolean(sig && lastInstallSig && sig !== lastInstallSig);
+    if (!updated && lastShortcutCheckMs > 0 && now - lastShortcutCheckMs < SHORTCUT_RECHECK_MS) return;
+    lastShortcutCheckMs = now;
+    if (sig) lastInstallSig = sig;
 
     const setupScript = join(rootDir, 'scripts', 'setup-windows.ps1');
     if (!existsSync(setupScript)) return;
-    try {
-      console.log(`[t3code-capsule] Detected T3 Code update (${t3Version || exe.name}); verifying Windows shortcuts...`);
-      execFileSync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupScript, '-NoAutoStart'],
-        { encoding: 'utf8', windowsHide: true, timeout: 15_000 }
-      );
-      writeFileSync(statePath, JSON.stringify({ signature: sig, t3Version, checkedAt: new Date(now).toISOString() }, null, 2) + '\n', 'utf8');
-    } catch (err) {
-      console.warn('[t3code-capsule] Shortcut auto-repair skipped:', err.message);
-    }
+    shortcutRepairInFlight = true;
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupScript, '-NoAutoStart'],
+      { encoding: 'utf8', windowsHide: true, timeout: 15_000 },
+      (err, stdout) => {
+        shortcutRepairInFlight = false;
+        if (err) {
+          console.warn('[t3code-capsule] Shortcut auto-repair skipped:', err.message);
+          return;
+        }
+        const fixed = String(stdout || '').split(/\r?\n/).filter(l => l.startsWith('[UPDATE]'));
+        if (fixed.length) console.log(`[t3code-capsule] Restored --remote-debugging-port on ${fixed.length} T3 Code shortcut(s)${updated ? ` after update (${t3Version || 'new build'})` : ''}.`);
+        try {
+          writeFileSync(
+            join(rootDir, '.t3-install-state.json'),
+            JSON.stringify({ signature: sig, t3Version, checkedAt: new Date().toISOString(), repaired: fixed.length }, null, 2) + '\n',
+            'utf8'
+          );
+        } catch {}
+      }
+    );
   }
 
   function maybeEnsureWindowsT3() {
@@ -509,6 +528,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(T3[ -]?Code).*(Setup|Update|Installer)' }) { 'updating' }
         elseif (-not $p) { 'stopped' }
         elseif ($p.CommandLine -match '--remote-debugging-port=') { 'has-flag' }
+        elseif (((Get-Date) - $p.CreationDate).TotalSeconds -gt ${Math.round(FLAGLESS_RESTART_WINDOW_MS / 1000)}) { 'flagless-old' }
         else { 'flagless' }
       `;
       const probe = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psInspect], {
@@ -518,12 +538,33 @@ export async function runInjector(argv = process.argv.slice(2)) {
       }).trim().split(/\r?\n/).pop();
 
       if (probe === 'has-flag' || probe === 'updating') return;
+      // Only restart a flagless T3 Code that was *just* launched (login autostart,
+      // post-update self-relaunch) and is confirmed idle. A window the user has
+      // been working in is never closed; we just log how to enable the capsule.
+      const notice = msg => { if (lastNotice !== msg) { console.log(msg); lastNotice = msg; } };
+      if (probe === 'flagless-old') {
+        notice('[t3code-capsule] T3 Code is running without CDP; not restarting an in-use window. Reopen T3 Code from a patched shortcut to show the capsule.');
+        lastLaunchAttemptMs = now;
+        return;
+      }
       if (probe === 'stopped' && !ensureT3) return;
-      if (probe === 'flagless' && hasActiveT3Runs(userDataDir)) return;
+      if (probe === 'flagless') {
+        // At most one automatic restart per RESTART_COOLDOWN_MS so a relaunch
+        // that somehow still lacks the flag can never cause a restart loop.
+        if (lastRestartMs > 0 && now - lastRestartMs < RESTART_COOLDOWN_MS) {
+          notice('[t3code-capsule] T3 Code was already restarted recently; skipping another automatic restart.');
+          return;
+        }
+        if (hasActiveT3Runs(userDataDir)) {
+          notice('[t3code-capsule] T3 Code started without CDP but a task is active; not restarting.');
+          return;
+        }
+      }
 
       lastLaunchAttemptMs = now;
       let state = probe;
       if (probe === 'flagless') {
+        lastRestartMs = now;
         const escapedProc = procBase.replace(/'/g, "''");
         const psStop = `
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notmatch 'Uninstall|Setup|Update|Installer' } | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }

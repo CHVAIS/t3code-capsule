@@ -22,7 +22,7 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 1. **Zero-Intrusive External CDP Sidecar (No `asar` Patching, Zero `node_modules`)**:
    - Do **not** modify `app.asar` or `server.asar` (survives T3 Code auto-updates) and install **zero** npm dependencies.
    - Use pure Node.js `>=22.5` built-ins (`node:sqlite`, `WebSocket`, `fetch`, `node:http`, `node:crypto`) to attach to T3 Code via Chrome DevTools Protocol (`DevToolsActivePort`) and inject isolated **Shadow DOM** hosts for both composer bottom strips (`#t3-capsule-host`) and the right-side `agy-capsule` sidebar (`#t3-capsule-sidebar-host`).
-2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 12`)**:
+2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 13`)**:
    - Keep T3 Code's native model selector untouched on the left, followed immediately by two interactive pills:
      - **Context, Cache & Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline; nested hover/click popover shows `cache XX%` (fresh/warning/cold), `used / max` tokens, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), and `TTFT–duration` + `tok/s` (holding speed tier color for 15s after completion when `speedEffects !== false`).
      - **Quota Pill (`5h XX%` + `weekly XX%`)**: Matches the active model's pool (`Gemini`, `Claude`, `Codex`) on the bar; nested hover/click popover shows active account label, model pools with `5 hours` / `weekly` SVG rings or bars & reset countdowns, and any `Cooldown (other accounts)` entries.
@@ -65,14 +65,15 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
    - Use `.sidebar-root[data-*]` selectors inside the sidebar `ShadowRoot` (never `document.body`).
 3. **Centralized T3 Adapter & Update Resilience (`src/t3_adapter.mjs` + `scripts/doctor.mjs`)**:
    - Never hardcode `T3 Code (Beta).exe`, `t3code-v2`, `statev2.sqlite`, or `orchestration_v2_projection_*` in runtime logic; use `resolveT3WindowsExecutable()`, `resolveT3AsarPath()`, `resolveT3DevToolsPortFile()`, `resolveT3StateDbPath()`, `readAsarPackageVersion()`, and `resolveT3SqliteTables()`.
-   - When Windows NSIS updates overwrite `.lnk` shortcuts, `maybeAutoRepairWindowsShortcuts()` detects `.exe`/`app.asar` changes (`.t3-install-state.json`) and automatically runs `setup-windows.ps1 -NoAutoStart`.
+   - When Windows NSIS updates overwrite `.lnk` shortcuts, `maybeAutoRepairWindowsShortcuts()` re-runs `setup-windows.ps1 -NoAutoStart` **asynchronously** (`execFile`, never blocking `tick()`) every `SHORTCUT_RECHECK_MS` (5 min) and immediately when the `.exe`/`app.asar` signature changes (`.t3-install-state.json`). It only edits `.lnk` files that lack the flag and never touches the running app.
    - Keep all T3 DOM selectors and Fiber prop names in `src/t3_adapter.mjs` and verify compatibility anytime with `node scripts/doctor.mjs` or `GET /api/doctor` (`__t3CapsuleDeck.diagnose()`).
 4. **Windows `agy` CLI `statusLine.command` No-Quotes Pitfall**:
    - On Windows, `agy.exe` (`v1.5.x`) fails (`hit: 0`) whenever `statusLine.command` contains double quotes (`"`). Ensure `node` directory is on `PATH` in `buildCleanAgyCliEnv()`, spawn with `cwd: dirname(bridgeScript)`, and pass `node <bridgeScript> <url>` with **zero double quotes**, `stdin.end()` immediately, `--log-file NUL` (Windows) / `/dev/null` (POSIX), and `windowsHide: true`.
 5. **Windows Login Autostart & Safe Mid-Turn Hot-Reload**:
    - `scripts/setup-windows.ps1` patches Desktop, Start Menu, and TaskBar/StartMenu pinned `*T3 Code*.lnk` files and registers Scheduled Task **`T3CodeCapsule`** (`AtLogOn` -> `wscript.exe //B //NoLogo scripts\launch-hidden.vbs` -> `node.exe "src\injector.mjs" --relaunch-if-no-cdp`).
    - Note that `CommandLine` is `"src\injector.mjs" --relaunch-if-no-cdp` (relative to `WorkingDirectory`), so when hot-reloading, always match `*injector.mjs*` — stop ONLY that `node.exe` PID, wait briefly for port `47831` release, then start `T3CodeCapsule` (`Start-ScheduledTask -TaskName 'T3CodeCapsule'`). **Never** kill or restart `T3 Code*.exe` or `Antigravity.exe` mid-turn.
-   - `hasActiveT3Runs(userDataDir)` blocks `--relaunch-if-no-cdp` from killing a flagless T3 instance while any run is `running|starting|preparing|queued`.
+   - `hasActiveT3Runs(userDataDir)` blocks `--relaunch-if-no-cdp` from killing a flagless T3 instance while any run is `running|starting|preparing|queued|waiting` (any DB uncertainty counts as busy).
+    - **Startup-window-only restart**: a flagless T3 Code is auto-restarted only within `FLAGLESS_RESTART_WINDOW_MS` (60s) of its process start, at most once per `RESTART_COOLDOWN_MS` (10 min). Older/in-use windows are never closed; only a log hint is written.
 6. **Strict Quota Anti-Fake-100% Rules**:
    - Enforce `quotaStaleLimitSec = 180`s expiry (never use multi-hour disk caches), isolate every account strictly by `emailHash` (`cdp:<hash>` / `cli:<hash>`), and always overlay `state*.sqlite` `usage_limit` / `RESOURCE_EXHAUSTED` exhaustions. Also map epoch-0 placeholders (`1970-01-01T00:00:00Z`) from `agy` CLI `statusLine` to `undefined`.
 

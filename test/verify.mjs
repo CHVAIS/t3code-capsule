@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { UI_VERSION, buildRuntimeBundle, renderPreviewHtml } from '../src/capsule_ui.mjs';
-import { createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge } from '../src/injector.mjs';
+import { createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
 import {
   DEFAULT_CONFIG,
   antigravityProfileHash,
@@ -447,7 +447,15 @@ try {
 
   // 6. Runtime bundle syntax, adapter diagnostics & preview HTML check
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 12);
+  assert.equal(UI_VERSION, 13);
+  assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
+  assert.ok(RESTART_COOLDOWN_MS >= 10 * 60_000, 'auto-restart must be rate-limited to avoid loops');
+  assert.ok(SHORTCUT_RECHECK_MS > 0 && SHORTCUT_RECHECK_MS <= 10 * 60_000, 'shortcut flags must be re-checked periodically');
+  {
+    const injSrc = readFileSync(new URL('../src/injector.mjs', import.meta.url), 'utf8');
+    const repairFn = injSrc.slice(injSrc.indexOf('function maybeAutoRepairWindowsShortcuts'), injSrc.indexOf('function maybeEnsureWindowsT3'));
+    assert.ok(repairFn.includes('execFile(') && !repairFn.includes('execFileSync('), 'shortcut repair must run async and never block tick()');
+  }
   assert.ok(bundle.code.includes('loopGuard') && bundle.code.includes('o.contains(s)'),
     'Runtime bundle must include the remount-loop circuit breaker and nested-shell filter');
   assert.doesNotThrow(() => new Function(bundle.code), 'Runtime bundle must parse with zero syntax errors');

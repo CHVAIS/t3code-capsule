@@ -49,7 +49,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3
 ## T3 Code 升级防失效机制与诊断
 
 - **动态路径与版本发现 (`src/paths.mjs`, `src/injector.mjs`)**：自动扫描 `T3 Code*.exe` / `T3 Code*.app`、`t3code-v*` 下最新的 `DevToolsActivePort` 及 `statev*.sqlite`。
-- **升级后自动修复快捷方式**：检测到 T3 Code 可执行文件或 `app.asar` 版本变化（通过 `.t3-install-state.json` 比对）时，自动无感执行 `setup-windows.ps1 -NoAutoStart` 修复被安装包覆盖的快捷方式参数。
+- **升级后自动修复快捷方式**：每 5 分钟、以及检测到 T3 Code 可执行文件或 `app.asar` 版本变化（通过 `.t3-install-state.json` 比对）时，后台异步执行 `setup-windows.ps1 -NoAutoStart`，把被安装包覆盖掉的 `--remote-debugging-port=0` 补回快捷方式（只改缺参数的 `.lnk`，不碰正在运行的 T3 Code）。
+- **胶囊始终跟随 T3 Code 显示，且不打断任务**：若 T3 Code 不是从带参数的快捷方式启动（如更新后自重启），仅当它**启动 60 秒内**且**没有任何任务在运行**时才自动带参数重开一次（10 分钟内最多一次）；超过 60 秒或有任务在跑则只记录提示，绝不关闭正在使用的窗口。
 - **集中适配层 (`src/t3_adapter.mjs`)**：所有 T3 Code DOM 选择器、React Fiber 属性名与 SQLite 表前缀版本集中维护，避免散落硬编码。
 - **一键诊断 (`scripts/doctor.mjs` & `GET /api/doctor`)**：
   ```bash
