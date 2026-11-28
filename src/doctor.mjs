@@ -41,7 +41,9 @@ async function inspectWindowsShortcuts() {
   const script = `
     $roots = @(
       "$env:USERPROFILE\\Desktop",
+      "$env:PUBLIC\\Desktop",
       "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
+      "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
       "$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar",
       "$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu"
     ) | Where-Object { Test-Path $_ }
@@ -51,18 +53,38 @@ async function inspectWindowsShortcuts() {
     $shell = New-Object -ComObject WScript.Shell
     $missing = @()
     $enabled = 0
+    $total = $shortcuts.Count
     foreach ($item in $shortcuts) {
       $lnk = $shell.CreateShortcut($item.FullName)
       if ([string]$lnk.Arguments -match '--remote-debugging-port=\\d+') { $enabled++ }
       else { $missing += $item.FullName }
     }
+    $runPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+    if (Test-Path $runPath) {
+      $runProps = Get-ItemProperty -Path $runPath -ErrorAction SilentlyContinue
+      if ($runProps) {
+        foreach ($prop in $runProps.PSObject.Properties) {
+          if ($prop.Name -like 'PS*' -or $prop.Name -eq 'T3CodeCapsule') { continue }
+          $val = [string]$prop.Value
+          if ($val -match '(?i)(?:^|["''\\\\])T3\\s*Code[^"''\\\\]*\\.exe\\b' -and $val -notmatch '(?i)Uninstall|Setup|Update|Installer') {
+            $total++
+            if ($val -match '--remote-debugging-port=\\d+') { $enabled++ }
+            else { $missing += "HKCU Run\\$($prop.Name)" }
+          }
+        }
+      }
+    }
     $task = Get-ScheduledTask -TaskName 'T3CodeCapsule' -ErrorAction SilentlyContinue
+    $keepAlive = if ($task) {
+      ($task.Triggers | ForEach-Object { $_.Repetition.Interval } | Where-Object { $_ } | Select-Object -First 1)
+    } else { '' }
     [PSCustomObject]@{
-      total = $shortcuts.Count
+      total = $total
       enabled = $enabled
       missing = $missing
       taskExists = [bool]$task
       taskState = if ($task) { [string]$task.State } else { '' }
+      keepAliveInterval = [string]$keepAlive
     } | ConvertTo-Json -Compress
   `;
   try {
@@ -80,6 +102,7 @@ async function inspectWindowsShortcuts() {
       missing,
       taskExists: Boolean(data.taskExists),
       taskState: String(data.taskState || ''),
+      keepAliveInterval: String(data.keepAliveInterval || ''),
     };
   } catch (err) {
     return {
@@ -89,6 +112,7 @@ async function inspectWindowsShortcuts() {
       missing: [],
       taskExists: false,
       taskState: '',
+      keepAliveInterval: '',
       error: err.message || 'PowerShell inspection failed',
     };
   }

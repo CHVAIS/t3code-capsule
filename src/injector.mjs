@@ -1,6 +1,18 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
+import { uptime } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -30,7 +42,7 @@ const SAFE_UI_PATCH_KEYS = new Set([
   'highlightActiveModel', 'hideUnavailableQuota', 'showCacheInFooter', 'showSpeed', 'speedEffects',
   'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin', 'showContextWarnings',
   'autoCompactEnabled', 'autoCompactThresholdPct', 'showRightSidebar',
-  'rightSidebarWidth', 'showSideChatCapsules', 'showRequestMetrics', 'showTurnMetrics',
+  'rightSidebarWidth', 'showSideChatCapsules', 'showWeeklyInCompact', 'showRequestMetrics', 'showTurnMetrics',
   'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots', 'effortTheme',
   'effortMotion', 'effortTicks',
 ]);
@@ -137,6 +149,83 @@ function readJsonBody(req, limitBytes = 32_768) {
   });
 }
 
+function defaultIsPidAlive(targetPid) {
+  if (!Number.isInteger(targetPid) || targetPid <= 0) return false;
+  try {
+    process.kill(targetPid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/**
+ * Acquires an exclusive process lockfile using O_CREAT|O_EXCL ('wx'),
+ * automatically reclaiming locks left behind by dead PIDs or prior OS boots.
+ */
+export function acquireSingleInstanceLock(lockPath, opts = {}) {
+  const {
+    pid = process.pid,
+    nowMs = () => Date.now(),
+    uptimeSec = () => uptime(),
+    isPidAlive = defaultIsPidAlive,
+  } = opts;
+
+  const release = () => {
+    try {
+      const raw = JSON.parse(readFileSync(lockPath, 'utf8'));
+      if (Number(raw?.pid) === pid) {
+        unlinkSync(lockPath);
+      }
+    } catch {}
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const now = Number(nowMs()) || Date.now();
+    let fd = null;
+    try {
+      fd = openSync(lockPath, 'wx');
+      const payload = JSON.stringify({
+        pid,
+        startedAt: new Date(now).toISOString(),
+        startedAtMs: now,
+      }) + '\n';
+      writeFileSync(fd, payload, 'utf8');
+      closeSync(fd);
+      fd = null;
+      return { acquired: true, existingPid: null, release };
+    } catch (err) {
+      if (fd !== null) {
+        try { closeSync(fd); } catch {}
+        fd = null;
+      }
+      if (err?.code !== 'EEXIST') {
+        // Fail-open on unexpected FS errors so the sidecar still runs.
+        return { acquired: true, existingPid: null, release: () => {} };
+      }
+
+      let existingPid = 0;
+      let startedAtMs = 0;
+      try {
+        const raw = JSON.parse(readFileSync(lockPath, 'utf8'));
+        existingPid = Number(raw?.pid);
+        startedAtMs = Number(raw?.startedAtMs) || 0;
+      } catch {}
+
+      const bootMs = now - Math.floor(Math.max(0, Number(uptimeSec()) || 0) * 1000);
+      const staleByPid = !Number.isInteger(existingPid) || existingPid <= 0 || !isPidAlive(existingPid);
+      const staleByBoot = startedAtMs > 0 && startedAtMs < bootMs - 60_000;
+      if (staleByPid || staleByBoot) {
+        try { unlinkSync(lockPath); } catch {}
+        continue;
+      }
+      return { acquired: false, existingPid, release: () => {} };
+    }
+  }
+
+  return { acquired: true, existingPid: null, release: () => {} };
+}
+
 export function startHttpBridge({
   port = 47831,
   getStatus,
@@ -162,7 +251,7 @@ export function startHttpBridge({
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (url.pathname === '/health') {
-      res.end(JSON.stringify({ ok: true, ...getStatus() }));
+      res.end(JSON.stringify({ ok: true, pid: process.pid, ...getStatus() }));
       return;
     }
     if (url.pathname === '/t3-quota.json') {
@@ -426,6 +515,14 @@ export async function runInjector(argv = process.argv.slice(2)) {
   const ensureT3 = argv.includes('--ensure-t3');
   const relaunchIfNoCdp = ensureT3 || argv.includes('--relaunch-if-no-cdp');
   const rootDir = resolvePackageRoot();
+  const lock = acquireSingleInstanceLock(join(rootDir, '.injector.lock'));
+  if (!lock.acquired) {
+    console.log(`[t3code-capsule] Already running (pid=${lock.existingPid}); exiting duplicate instance.`);
+    return;
+  }
+  const releaseLock = () => lock.release();
+  process.once('exit', releaseLock);
+
   let config = loadConfig(rootDir);
   const userDataDir = resolveT3UserDataDir();
   let t3PortFile = resolveT3DevToolsPortFile();
@@ -731,7 +828,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
         }
 
-        if (!state?.hasFooter && !state?.hasRightPanel) {
+        if (!state?.hasFooter && !state?.hasRightPanel && !state?.hasTopbar) {
           lastSummary.composers = 0;
           continue;
         }
@@ -750,6 +847,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
             : [];
 
         const slots = {};
+        const byThread = {};
         let primarySlot = null;
         let lastQuotaSource = 'none';
         const seenNative = [];
@@ -809,6 +907,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
             }
             entry.autoCompactStatus = autoCompactStatus;
             slots[comp.slotId] = entry;
+            if (comp.threadId && !byThread[comp.threadId]) byThread[comp.threadId] = entry;
             if (!comp.isSidePane && !primarySlot) primarySlot = entry;
           }
         } else {
@@ -839,11 +938,12 @@ export async function runInjector(argv = process.argv.slice(2)) {
 
         const json = JSON.stringify({
           slots,
+          byThread,
           primary: primarySlot || Object.values(slots)[0] || null,
           prefs: freshPrefs,
           bridgePort: config.httpBridgePort,
         });
-        if (json !== client.lastPayload) {
+        if (json !== client.lastPayload || state.missingMount || state.missingTopbar) {
           const applied = await client.evalValue(`globalThis.__t3CapsuleDeck?.apply(${json})??false`);
           if (applied) {
             client.lastPayload = json;
@@ -900,6 +1000,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
     }
     clients.clear();
     bridge?.close();
+    lock.release();
     console.log(`[t3code-capsule] stopped (${reason})`);
     process.exit(0);
   }

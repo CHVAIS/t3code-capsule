@@ -19,7 +19,7 @@ console.log(
 if (shortcuts.supported) {
   const scState = shortcuts.missing.length === 0 && shortcuts.total > 0 && shortcuts.taskExists ? 'ok' : 'warn';
   console.log(
-    `${badge(scState)} Shortcuts & Autostart: ${shortcuts.enabled}/${shortcuts.total} patched | T3CodeCapsule=${shortcuts.taskExists ? shortcuts.taskState : 'not-registered'}`
+    `${badge(scState)} Shortcuts & Autostart: ${shortcuts.enabled}/${shortcuts.total} patched | T3CodeCapsule=${shortcuts.taskExists ? shortcuts.taskState : 'not-registered'} | keepalive=${shortcuts.keepAliveInterval || 'none'}`
   );
   if (shortcuts.missing.length > 0) {
     console.log(`         Missing flag in: ${shortcuts.missing.join(', ')}`);

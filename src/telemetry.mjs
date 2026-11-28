@@ -712,12 +712,13 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
       `SELECT run_id, provider, provider_instance_id, provider_thread_id, status, payload_json FROM "${tables.runs}" WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1`
     ).get(threadId);
 
-    const attemptRow = db.prepare(
-      `SELECT provider_instance_id, provider_thread_id, payload_json FROM "${tables.runAttempts}" WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`
-    ).get(threadId);
+    const attemptRows = db.prepare(
+      `SELECT provider_instance_id, provider_thread_id, payload_json FROM "${tables.runAttempts}" WHERE thread_id = ? ORDER BY rowid DESC LIMIT 8`
+    ).all(threadId);
+    const attemptRow = attemptRows[0] || null;
 
     const providerThreadRows = db.prepare(
-      `SELECT provider_thread_id, provider_instance_id, driver, status FROM "${tables.providerThreads}" WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 5`
+      `SELECT provider_thread_id, provider_instance_id, driver, status FROM "${tables.providerThreads}" WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 8`
     ).all(threadId);
 
     let turnTokenUsage = null;
@@ -785,25 +786,38 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
       threadRow?.default_provider ||
       '';
 
-    let nativeThreadId = attemptPayload?.nativeThreadId && UUID_RE.test(attemptPayload.nativeThreadId)
-      ? attemptPayload.nativeThreadId
-      : '';
+    const candidateNativeThreads = [];
+    const seenCandidateKeys = new Set();
+    const addCandidate = (instId, nativeId) => {
+      if (typeof nativeId !== 'string' || !UUID_RE.test(nativeId)) return;
+      const pInst = typeof instId === 'string' ? instId.trim() : '';
+      const key = `${pInst}:${nativeId}`;
+      if (seenCandidateKeys.has(key)) return;
+      seenCandidateKeys.add(key);
+      candidateNativeThreads.push({ providerInstanceId: pInst, nativeThreadId: nativeId });
+    };
+    const extractNativeFromRef = ref => {
+      if (typeof ref !== 'string') return '';
+      const match = /:native-thread:([0-9a-f-]{36})$/i.exec(ref);
+      return match ? match[1] : '';
+    };
 
-    if (!nativeThreadId) {
-      for (const candidate of [
-        runRow?.provider_thread_id,
-        attemptRow?.provider_thread_id,
-        threadRow?.active_provider_thread_id,
-        ...providerThreadRows.map(r => r.provider_thread_id),
-      ]) {
-        if (typeof candidate !== 'string') continue;
-        const match = /:native-thread:([0-9a-f-]{36})$/i.exec(candidate);
-        if (match) {
-          nativeThreadId = match[1];
-          break;
-        }
+    for (const a of attemptRows) {
+      const p = tryJson(a?.payload_json);
+      const aInst = a?.provider_instance_id || p?.providerInstanceId || providerInstanceId;
+      if (p?.nativeThreadId && UUID_RE.test(p.nativeThreadId)) {
+        addCandidate(aInst, p.nativeThreadId);
+      } else {
+        addCandidate(aInst, extractNativeFromRef(a?.provider_thread_id));
       }
     }
+    addCandidate(runRow?.provider_instance_id || providerInstanceId, extractNativeFromRef(runRow?.provider_thread_id));
+    addCandidate(threadRow?.provider_instance_id || providerInstanceId, extractNativeFromRef(threadRow?.active_provider_thread_id));
+    for (const r of providerThreadRows) {
+      addCandidate(r?.provider_instance_id || providerInstanceId, extractNativeFromRef(r?.provider_thread_id));
+    }
+
+    const nativeThreadId = candidateNativeThreads[0]?.nativeThreadId || '';
 
     const driver = providerThreadRows.find(r => r.provider_instance_id === providerInstanceId)?.driver ||
       providerThreadRows[0]?.driver ||
@@ -816,6 +830,7 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
       model: runPayload?.modelSelection?.model || '',
       isRunning: runRow?.status === 'running',
       nativeThreadId,
+      candidateNativeThreads,
       turnTokenUsage,
       compactionRunning,
       compactedAwaitingNextTurn,
@@ -1041,23 +1056,43 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
   };
   if (!threadId || !mapping) return empty;
 
-  const dbPath = findAntigravityDbPath(userDataDir, mapping.providerInstanceId, mapping.nativeThreadId);
-  if (dbPath) {
-    const snap = readAntigravityConversationDb(dbPath);
-    if (snap) {
-      return {
-        ...empty,
-        threadId,
-        providerInstanceId: activeInstanceId || mapping.providerInstanceId,
-        driver: activeDriver || 'antigravity',
-        model: selectedModel?.model || mapping.model || snap.modelDisplayName,
-        ...snap,
-        isRunning: Boolean(mapping.isRunning || snap.hasActiveStep || mapping.compactionRunning),
-        compactionRunning: Boolean(mapping.compactionRunning),
-        compactedAwaitingNextTurn: Boolean(mapping.compactedAwaitingNextTurn || snap.compactedAwaitingNextTurn),
-        source: 'antigravity-db',
-      };
+  const makeDbResult = (snap, srcInstId, isPrimary) => ({
+    ...empty,
+    threadId,
+    providerInstanceId: activeInstanceId || mapping.providerInstanceId || srcInstId || '',
+    driver: activeDriver || 'antigravity',
+    model: selectedModel?.model || mapping.model || snap.modelDisplayName,
+    ...snap,
+    isRunning: Boolean(mapping.isRunning || (isPrimary && snap.hasActiveStep) || mapping.compactionRunning),
+    compactionRunning: Boolean(mapping.compactionRunning),
+    compactedAwaitingNextTurn: Boolean(mapping.compactedAwaitingNextTurn || snap.compactedAwaitingNextTurn),
+    source: 'antigravity-db',
+  });
+
+  const primaryDbPath = findAntigravityDbPath(userDataDir, mapping.providerInstanceId, mapping.nativeThreadId);
+  const primarySnap = primaryDbPath ? readAntigravityConversationDb(primaryDbPath) : null;
+  if (primarySnap && primarySnap.contextTokens > 0) {
+    return makeDbResult(primarySnap, mapping.providerInstanceId, true);
+  }
+
+  if (!mapping.compactedAwaitingNextTurn && Array.isArray(mapping.candidateNativeThreads)) {
+    for (const cand of mapping.candidateNativeThreads) {
+      if (!cand?.nativeThreadId) continue;
+      const candInst = cand.providerInstanceId || mapping.providerInstanceId;
+      if (cand.nativeThreadId === mapping.nativeThreadId && candInst === mapping.providerInstanceId && primaryDbPath) {
+        continue;
+      }
+      const candPath = findAntigravityDbPath(userDataDir, candInst, cand.nativeThreadId);
+      if (!candPath || candPath === primaryDbPath) continue;
+      const candSnap = readAntigravityConversationDb(candPath);
+      if (candSnap && candSnap.contextTokens > 0) {
+        return makeDbResult(candSnap, candInst, false);
+      }
     }
+  }
+
+  if (primarySnap) {
+    return makeDbResult(primarySnap, mapping.providerInstanceId, true);
   }
 
   if (mapping.turnTokenUsage) {

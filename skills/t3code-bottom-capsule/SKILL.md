@@ -22,13 +22,14 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 1. **Zero-Intrusive External CDP Sidecar (No `asar` Patching, Zero `node_modules`)**:
    - Do **not** modify `app.asar` or `server.asar` (survives T3 Code auto-updates) and install **zero** npm dependencies.
    - Use pure Node.js `>=22.5` built-ins (`node:sqlite`, `WebSocket`, `fetch`, `node:http`, `node:crypto`) to attach to T3 Code via Chrome DevTools Protocol (`DevToolsActivePort`) and inject isolated **Shadow DOM** hosts for both composer bottom strips (`#t3-capsule-host`) and the right-side `agy-capsule` sidebar (`#t3-capsule-sidebar-host`).
-2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 13`)**:
+2. **Simultaneous 5-Metric Bottom Bar + Topbar Fallback + Nested Popovers (`UI_VERSION = 15`)**:
    - Keep T3 Code's native model selector untouched on the left, followed immediately by two interactive pills:
      - **Context, Cache & Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline; nested hover/click popover shows `cache XX%` (fresh/warning/cold), `used / max` tokens, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), and `TTFT–duration` + `tok/s` (holding speed tier color for 15s after completion when `speedEffects !== false`).
      - **Quota Pill (`5h XX%` + `weekly XX%`)**: Matches the active model's pool (`Gemini`, `Claude`, `Codex`) on the bar; nested hover/click popover shows active account label, model pools with `5 hours` / `weekly` SVG rings or bars & reset countdowns, and any `Cooldown (other accounts)` entries.
+   - **Non-Composer Topbar Fallback (`updateTopbarStatus`)**: When no composer is mounted (`hasFooter = false`, e.g., Settings or empty workspace), `#t3-capsule-topbar-toggle` expands into a compact `5h XX% · wk XX%` pill, shrinking back to icon-only with hover tooltip whenever a bottom capsule is visible.
 3. **Full Right-Side `agy-capsule` Panel (`统计 | 设置 | 模型`)**:
    - **统计**: Context breakdown & cache bar, multi-pool quotas, optional request/turn metrics, **`token activity`** (53-week responsive heatmap with `daily | weekly` toggle + today/week/month/all-time totals), and **`usage by model`** (stacked bars with `day | week | month` + `‹ / ›` paging).
-   - **设置**: Live visual preference editor synced via HTTP `GET/POST /api/settings` (and CDP `pendingSettingsPatch` fallback), persisting validated UI keys into `config.json` (`cacheWarnMin`/`cacheColdMin` bounds and `autoCompactEnabled`/`autoCompactThresholdPct` `50..95` enforced; transport/secret keys filtered out of HTTP patches).
+   - **设置**: Live visual preference editor synced via HTTP `GET/POST /api/settings` (and CDP `pendingSettingsPatch` fallback), persisting validated UI keys into `config.json` (`cacheWarnMin`/`cacheColdMin` bounds, `autoCompactEnabled`/`autoCompactThresholdPct` `50..95`, and `showWeeklyInCompact` enforced; transport/secret keys filtered out of HTTP patches).
    - **模型**: Live T3 provider account & model switcher reading `providerStatuses` + `onProviderModelSelect` from T3 Code's React Fiber, plus interactive elemental effort & Orchestrator preview.
 4. **Draft-Preserving Auto-Compaction (`>= 85%`)**:
    - `createAutoCompactController` in `src/injector.mjs` monitors `contextTokens / maxContextTokens`, thread activity, and post-compaction epochs (`compactionRunning` + `compactedAwaitingNextTurn` from `state*.sqlite` and `conversations/<id>.db`), triggering `globalThis.__t3CapsuleDeck.triggerCompact(threadId)` (via React Fiber `onCompactContext`) only when idle & settled (`settleMs`), leaving composer draft text untouched and preventing repeat triggers in the same epoch.
@@ -37,8 +38,11 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 
 ## 2. Data Pipeline & Internal Mappings
 
-1. **Hash-Routed Thread Extraction**:
-   - T3 Code Desktop routes via `t3code://app/#/<environmentId>/<threadId>`. Always extract the active `threadId` as the last UUID matched across **`location.pathname + ' ' + location.hash`** (never `location.pathname` alone, which is `/`).
+1. **Multi-Format Thread & Route Extraction**:
+   - T3 Code creates both UUID threads and non-UUID threads (`mcp:launch:<hex>`, `thread:subagent:<hex>`). Extract `threadId` first from React Fiber (`activeThreadId`, `threadId`, `routeThreadRef`, `composerDraftTarget`, `threadRef`, `activeThread`, stopping side-pane Fiber walks at `[data-side-chat-pane]`) using `isValidThreadId()`.
+   - When falling back to `t3code://app/#/<environmentId>/<threadId>`, use `extractThreadIdFromRoute(location.pathname, location.hash)` to decode `#/<envId>/<threadId>` or `#/threads/<threadId>` (never falling back to `<environmentId>` on `/new` or draft routes).
+   - `resolveThreadMapping()` / `inspectThread()` in `src/telemetry.mjs` keep up to 8 candidate `run_attempts`/`provider_threads` and fall back to a prior non-zero conversation DB when a new attempt DB has `0` context tokens (and `!compactedAwaitingNextTurn`).
+   - `injector.mjs` passes `byThread` alongside `slots` and re-applies on `state.missingMount` / `state.missingTopbar` (also querying `hasTopbar` on non-composer pages) so detached/remounted strips and topbar controls self-heal immediately without flashing `0%`.
 2. **Read-Only Dynamic SQLite Mapping (`~/.t3/userdata/state*.sqlite`)**:
    - `resolveT3StateDbPath(userDataDir)` discovers the active `statev*.sqlite` (including `statev2.sqlite`, `statev3.sqlite`) and `resolveT3SqliteTables(db)` in `src/t3_adapter.mjs` picks the highest `orchestration_v*_projection_*` schema present.
    - Always open with `new DatabaseSync(..., { readOnly: true })` and close handles in `finally`.
@@ -57,9 +61,9 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 ## 3. Critical DOM, Quota, Update-Resilience & OS Pitfalls (Anti-Regression Rules)
 
 1. **Multi-Composer & Dual Composer Modes (`resting` vs `footer` + `/btw` `[data-side-chat-pane]`)**:
-   - Track `[data-slot="composer-shell"]` via `WeakMap` (`slotId`); support both `[data-chat-composer-footer="true"]` and `[data-chat-composer-resting-controls="true"]`; extract each shell's own `activeThreadId` and `modelSelection` from React Fiber (never fall back a `/btw` side-pane composer to `location.hash`).
+   - Track `[data-slot="composer-shell"]` via `WeakMap` (`slotId`); support both `[data-chat-composer-footer="true"]` and `[data-chat-composer-resting-controls="true"]`; extract each shell's own `activeThreadId` and `modelSelection` from React Fiber (never fall back a `/btw` side-pane composer to `location.hash`). Optional `showWeeklyInCompact` keeps `pairWk` visible even in `<430px` (`compact="2"`) narrow side-chat composers.
    - **Renderer-freeze guard (v10 incident)**: `qAll()` is priority-first-match, never a union of selectors; drop shells nested inside another matched shell; dedupe by `seenControls`; coalesce `MutationObserver`/`resize` via `requestAnimationFrame`; keep the `loopGuard` circuit breaker (>20 remounts / 2s → pause layout sync with 2s→60s backoff, exposed in `diagnose().loopGuard`). Two slots sharing one `controls` node caused an infinite remount loop that froze T3 Code at 100% CPU.
-   - **Autostart survivability**: the hidden `wscript` launch has no supervisor, so `injector.mjs` must never die on stray errors: `tick()` catches everything, `uncaughtException`/`unhandledRejection` are logged (not fatal), logs tee to gitignored `capsule.log` (1 MB rotation; node has a hidden console so never gate on `isTTY`). HTTP bridge retries `EADDRINUSE` every 15s. The flagless-relaunch path must skip `*Setup*`/`*Update*`/`*Installer*` processes (never kill a T3 updater).
+   - **Autostart survivability & single-instance lock**: the hidden `wscript` launch has no supervisor, so `injector.mjs` must never die on stray errors (`tick()` catches everything, `uncaughtException`/`unhandledRejection` are logged, logs tee to `capsule.log` with 1 MB rotation). `acquireSingleInstanceLock()` (`.injector.lock` with `O_CREAT|O_EXCL` + dead-PID/pre-boot reclamation) guarantees at most one live injector, while `scripts/launch-hidden.vbs` short-circuits via WMI (`IsInjectorRunning()`) before spawning Node. HTTP bridge retries `EADDRINUSE` every 15s and exposes `pid` on `/health`. The flagless-relaunch path must skip `*Setup*`/`*Update*`/`*Installer*` processes (never kill a T3 updater).
 2. **Right-Side Panel Coexistence (`#t3-capsule-tab` vs `#t3-capsule-right-dock`)**:
    - When `[data-workspace-area="panel"]` is open, inject `#t3-capsule-tab` politely (`capsuleTabActive = false` initially when side-chat/native tab is active). When closed, mount resizable `<aside id="t3-capsule-right-dock">` and account for `.wco` topbar inset on Windows.
    - Use `.sidebar-root[data-*]` selectors inside the sidebar `ShadowRoot` (never `document.body`).
@@ -69,8 +73,8 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
    - Keep all T3 DOM selectors and Fiber prop names in `src/t3_adapter.mjs` and verify compatibility anytime with `node scripts/doctor.mjs` or `GET /api/doctor` (`__t3CapsuleDeck.diagnose()`).
 4. **Windows `agy` CLI `statusLine.command` No-Quotes Pitfall**:
    - On Windows, `agy.exe` (`v1.5.x`) fails (`hit: 0`) whenever `statusLine.command` contains double quotes (`"`). Ensure `node` directory is on `PATH` in `buildCleanAgyCliEnv()`, spawn with `cwd: dirname(bridgeScript)`, and pass `node <bridgeScript> <url>` with **zero double quotes**, `stdin.end()` immediately, `--log-file NUL` (Windows) / `/dev/null` (POSIX), and `windowsHide: true`.
-5. **Windows Login Autostart & Safe Mid-Turn Hot-Reload**:
-   - `scripts/setup-windows.ps1` patches Desktop, Start Menu, and TaskBar/StartMenu pinned `*T3 Code*.lnk` files and registers Scheduled Task **`T3CodeCapsule`** (`AtLogOn` -> `wscript.exe //B //NoLogo scripts\launch-hidden.vbs` -> `node.exe "src\injector.mjs" --relaunch-if-no-cdp`).
+5. **Windows Login Autostart, 5-Min Keep-Alive & Safe Mid-Turn Hot-Reload**:
+   - `scripts/setup-windows.ps1` patches Desktop (user + `$env:PUBLIC\Desktop`), Start Menu (user + `$env:ProgramData`), TaskBar/StartMenu pinned `*T3 Code*.lnk` files, and `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run` T3 Code entries, and registers Scheduled Task **`T3CodeCapsule`** with dual triggers (`AtLogOn` + 5-minute `RepetitionInterval` keep-alive -> `wscript.exe //B //NoLogo scripts\launch-hidden.vbs` -> `node.exe "src\injector.mjs" --relaunch-if-no-cdp`).
    - Note that `CommandLine` is `"src\injector.mjs" --relaunch-if-no-cdp` (relative to `WorkingDirectory`), so when hot-reloading, always match `*injector.mjs*` — stop ONLY that `node.exe` PID, wait briefly for port `47831` release, then start `T3CodeCapsule` (`Start-ScheduledTask -TaskName 'T3CodeCapsule'`). **Never** kill or restart `T3 Code*.exe` or `Antigravity.exe` mid-turn.
    - `hasActiveT3Runs(userDataDir)` blocks `--relaunch-if-no-cdp` from killing a flagless T3 instance while any run is `running|starting|preparing|queued|waiting` (any DB uncertainty counts as busy).
     - **Startup-window-only restart**: a flagless T3 Code is auto-restarted only within `FLAGLESS_RESTART_WINDOW_MS` (60s) of its process start, at most once per `RESTART_COOLDOWN_MS` (10 min). Older/in-use windows are never closed; only a log hint is written.
@@ -95,4 +99,4 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 - **Verification & Doctor**:
   - `node test/verify.mjs` (set `T3_CAPSULE_TEST_THREAD_ID=<uuid>` for live DB checks; cleans up `.tmp-test`).
   - `node scripts/doctor.mjs` (and `GET http://127.0.0.1:47831/api/doctor`, `/api/status`, `/api/settings`, `/api/usage`).
-  - Via T3 CDP: confirm `globalThis.__t3CapsuleDeck?.readState().version === 11`.
+  - Via T3 CDP: confirm `globalThis.__t3CapsuleDeck?.readState().version === 15`.

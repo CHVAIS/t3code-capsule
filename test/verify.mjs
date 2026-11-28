@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { UI_VERSION, buildRuntimeBundle, renderPreviewHtml } from '../src/capsule_ui.mjs';
-import { createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
+import { UI_VERSION, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
+import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
 import {
   DEFAULT_CONFIG,
   antigravityProfileHash,
@@ -312,15 +312,17 @@ try {
   assert.equal(normalizeConfig({ agyCliQuotaIntervalSec: 120 }).agyCliQuotaIntervalSec, 120);
   assert.equal(normalizeConfig({ agyCliQuotaIntervalSec: 5 }).agyCliQuotaIntervalSec, 60);
   assert.equal(normalizeConfig({ agyCliQuotaIntervalSec: 9999 }).agyCliQuotaIntervalSec, 60);
+  assert.equal(normalizeConfig({ showWeeklyInCompact: true }).showWeeklyInCompact, true);
 
   const safePatch = filterUiSettingsPatch({
     language: 'zh-CN',
     autoCompactEnabled: true,
     autoCompactThresholdPct: 85,
+    showWeeklyInCompact: true,
     quotaToken: 'secret',
     httpBridgePort: 9999,
   });
-  assert.deepEqual(safePatch, { language: 'zh-CN', autoCompactEnabled: true, autoCompactThresholdPct: 85 });
+  assert.deepEqual(safePatch, { language: 'zh-CN', autoCompactEnabled: true, autoCompactThresholdPct: 85, showWeeklyInCompact: true });
   assert.equal('quotaToken' in sanitizePublicSettings({ quotaToken: 'abc', language: 'en' }), false);
 
   // 5b. Auto-compact state machine verification
@@ -443,11 +445,187 @@ try {
   const histRes = await hist.read({ scope: 't3' });
   assert.equal(histRes.ready, true);
   assert.ok(histRes.days.length >= 1);
-  console.log('[PASS] Config validation/persistence & usage history engine verified');
+
+  // 5c. Single-instance lockfile behavior (fresh, live duplicate, dead PID, pre-boot timestamp, release guard)
+  {
+    const lockPath = join(TMP_ROOT, '.injector-test.lock');
+    const now = 1_800_000_000_000;
+    const lock1 = acquireSingleInstanceLock(lockPath, {
+      pid: 11111,
+      nowMs: () => now,
+      uptimeSec: () => 3600,
+      isPidAlive: p => p === 11111,
+    });
+    assert.equal(lock1.acquired, true);
+
+    const dup = acquireSingleInstanceLock(lockPath, {
+      pid: 22222,
+      nowMs: () => now + 1000,
+      uptimeSec: () => 3601,
+      isPidAlive: p => p === 11111,
+    });
+    assert.equal(dup.acquired, false);
+    assert.equal(dup.existingPid, 11111);
+
+    // Another PID's release() must not remove lock1's lockfile
+    dup.release();
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 11111);
+    lock1.release();
+
+    // Dead PID lockfile is reclaimed
+    writeFileSync(lockPath, JSON.stringify({ pid: 33333, startedAtMs: now - 10_000 }), 'utf8');
+    const reclaimedDead = acquireSingleInstanceLock(lockPath, {
+      pid: 44444,
+      nowMs: () => now,
+      uptimeSec: () => 3600,
+      isPidAlive: () => false,
+    });
+    assert.equal(reclaimedDead.acquired, true);
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 44444);
+    reclaimedDead.release();
+
+    // Pre-boot timestamp lockfile (even if PID was reused after reboot) is reclaimed
+    writeFileSync(lockPath, JSON.stringify({ pid: 55555, startedAtMs: now - 7_200_000 }), 'utf8');
+    const reclaimedBoot = acquireSingleInstanceLock(lockPath, {
+      pid: 66666,
+      nowMs: () => now,
+      uptimeSec: () => 600,
+      isPidAlive: p => p === 55555,
+    });
+    assert.equal(reclaimedBoot.acquired, true);
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 66666);
+    reclaimedBoot.release();
+  }
+  console.log('[PASS] Config validation/persistence, single-instance lock & usage history engine verified');
 
   // 6. Runtime bundle syntax, adapter diagnostics & preview HTML check
+  assert.equal(isValidThreadId('689262f8-1c7c-468f-b746-5595a172ba85'), true);
+  assert.equal(isValidThreadId('mcp:launch:3e666ac5872b724f3663c6f7f837959201d6711fad3f62df197a0499d4baf6b9'), true);
+  assert.equal(isValidThreadId('thread:subagent:eddcdab07d166eb7'), true);
+  assert.equal(isValidThreadId('thread-auto-1'), true);
+  for (const bad of ['new', 'draft', 'settings', 'home', 'a/b', '', '   ']) {
+    assert.equal(isValidThreadId(bad), false, `expected invalid threadId: ${JSON.stringify(bad)}`);
+  }
+
+  assert.equal(
+    extractThreadIdFromRoute('/', '#/6861f9b5-40ba-483c-b6d1-7919d12a912d/mcp%3Alaunch%3A3e666ac5872b724f3663c6f7f837959201d6711fad3f62df197a0499d4baf6b9'),
+    'mcp:launch:3e666ac5872b724f3663c6f7f837959201d6711fad3f62df197a0499d4baf6b9'
+  );
+  assert.equal(
+    extractThreadIdFromRoute('/', '#/6861f9b5-40ba-483c-b6d1-7919d12a912d/689262f8-1c7c-468f-b746-5595a172ba85'),
+    '689262f8-1c7c-468f-b746-5595a172ba85'
+  );
+  assert.equal(
+    extractThreadIdFromRoute('/', '#/6861f9b5-40ba-483c-b6d1-7919d12a912d/thread%3Asubagent%3Aeddcdab07d166eb7'),
+    'thread:subagent:eddcdab07d166eb7'
+  );
+  assert.equal(extractThreadIdFromRoute('/', '#/6861f9b5-40ba-483c-b6d1-7919d12a912d/new'), '');
+  assert.equal(extractThreadIdFromRoute('/', '#/settings'), '');
+
+  // Synthetic SQLite multi-attempt fallback for non-UUID threads
+  {
+    const pbVarint = n => {
+      let v = BigInt(n);
+      const out = [];
+      while (v >= 0x80n) {
+        out.push(Number((v & 0x7fn) | 0x80n));
+        v >>= 7n;
+      }
+      out.push(Number(v));
+      return Buffer.from(out);
+    };
+    const pbFieldVarint = (fn, n) => Buffer.concat([pbVarint((fn << 3) | 0), pbVarint(n)]);
+    const pbFieldBytes = (fn, buf) => Buffer.concat([pbVarint((fn << 3) | 2), pbVarint(buf.length), buf]);
+
+    const synthUd = join(TMP_ROOT, 'multi-attempt-ud');
+    mkdirSync(synthUd, { recursive: true });
+    writeFileSync(join(synthUd, 'settings.json'), JSON.stringify({
+      providerInstances: {
+        antigravity_4_benign: { driver: 'antigravity', displayName: '4_benign', enabled: true },
+        antigravity_5_lucu00: { driver: 'antigravity', displayName: '5_lucu00', enabled: true },
+      },
+    }), 'utf8');
+
+    const mcpTid = 'mcp:launch:deadbeef00112233445566778899aabbccddeeff00112233445566778899aabbcc';
+    const prevNative = '11111111-1111-4111-8111-111111111111';
+    const currNative = '22222222-2222-4222-8222-222222222222';
+
+    const stateDb = new DatabaseSync(join(synthUd, 'statev2.sqlite'));
+    stateDb.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT, provider_instance_id TEXT, active_provider_thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, provider_instance_id TEXT, provider_thread_id TEXT, status TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_run_attempts (thread_id TEXT, provider_instance_id TEXT, provider_thread_id TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, provider_thread_id TEXT, provider_instance_id TEXT, driver TEXT, status TEXT, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, payload_json TEXT, token_usage_json TEXT, used_tokens INTEGER, max_tokens INTEGER, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+    `);
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)').run(
+      mcpTid, 'antigravity_5_lucu00', 'antigravity_5_lucu00', `provider-thread:provider:antigravity:native-thread:${currNative}`
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      'run:1', mcpTid, 1, 'antigravity_4_benign', 'antigravity_4_benign', `provider-thread:provider:antigravity:native-thread:${prevNative}`, 'failed',
+      JSON.stringify({ modelSelection: { model: 'claude-opus-5-5' } })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      'run:2', mcpTid, 2, 'antigravity_5_lucu00', 'antigravity_5_lucu00', `provider-thread:provider:antigravity:native-thread:${currNative}`, 'running',
+      JSON.stringify({ modelSelection: { model: 'claude-opus-5-5' } })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_run_attempts VALUES (?, ?, ?, ?)').run(
+      mcpTid, 'antigravity_4_benign', `provider-thread:provider:antigravity:native-thread:${prevNative}`,
+      JSON.stringify({ nativeThreadId: prevNative, providerInstanceId: 'antigravity_4_benign' })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_run_attempts VALUES (?, ?, ?, ?)').run(
+      mcpTid, 'antigravity_5_lucu00', `provider-thread:provider:antigravity:native-thread:${currNative}`,
+      JSON.stringify({ nativeThreadId: currNative, providerInstanceId: 'antigravity_5_lucu00' })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?, ?, ?)').run(
+      mcpTid, `provider-thread:provider:antigravity:native-thread:${currNative}`, 'antigravity_5_lucu00', 'antigravity', 'active', '2026-11-28T14:50:00.000Z'
+    );
+    stateDb.close();
+
+    const prevDir = join(synthUd, 'providers', 'antigravity', antigravityProfileHash('antigravity_4_benign'), 'antigravity-acp', 'conversations');
+    const currDir = join(synthUd, 'providers', 'antigravity', antigravityProfileHash('antigravity_5_lucu00'), 'antigravity-acp', 'conversations');
+    mkdirSync(prevDir, { recursive: true });
+    mkdirSync(currDir, { recursive: true });
+
+    const usagePb = Buffer.concat([
+      pbFieldVarint(2, 1000),
+      pbFieldVarint(3, 250),
+      pbFieldVarint(5, 19000),
+      pbFieldVarint(9, 50),
+      pbFieldVarint(10, 200),
+    ]);
+    const m10Pb = pbFieldVarint(4, 200000);
+    const m9Pb = pbFieldBytes(10, m10Pb);
+    const m1Pb = Buffer.concat([pbFieldBytes(4, usagePb), pbFieldBytes(9, m9Pb)]);
+    const genBlob = pbFieldBytes(1, m1Pb);
+
+    const prevDb = new DatabaseSync(join(prevDir, `${prevNative}.db`));
+    prevDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);');
+    prevDb.prepare('INSERT INTO gen_metadata VALUES (0, ?)').run(genBlob);
+    prevDb.close();
+
+    const currDb = new DatabaseSync(join(currDir, `${currNative}.db`));
+    currDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);');
+    currDb.close();
+
+    const mRes = resolveThreadMapping(mcpTid, synthUd);
+    assert.equal(mRes.nativeThreadId, currNative);
+    assert.ok(mRes.candidateNativeThreads.length >= 2);
+
+    const tRes = inspectThread(mcpTid, synthUd, { instanceId: 'antigravity_5_lucu00', model: 'claude-opus-5-5' });
+    assert.equal(tRes.source, 'antigravity-db');
+    assert.equal(tRes.providerInstanceId, 'antigravity_5_lucu00');
+    assert.equal(tRes.activeAccount?.displayName, '5_lucu00');
+    assert.equal(tRes.isRunning, true);
+    assert.equal(tRes.contextTokens, 20000);
+    assert.equal(tRes.cachedIn, 19000);
+    assert.equal(tRes.maxContextTokens, 200000);
+    console.log('[PASS] Non-UUID thread extraction & multi-attempt DB fallback verified');
+  }
+
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 13);
+  assert.equal(UI_VERSION, 15);
   assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
   assert.ok(RESTART_COOLDOWN_MS >= 10 * 60_000, 'auto-restart must be rate-limited to avoid loops');
   assert.ok(SHORTCUT_RECHECK_MS > 0 && SHORTCUT_RECHECK_MS <= 10 * 60_000, 'shortcut flags must be re-checked periodically');
@@ -468,8 +646,17 @@ try {
     bundle.code.includes('noQuotaOffline') &&
     bundle.code.includes('noQuotaCliAuth') &&
     bundle.code.includes('diagnose') &&
-    bundle.code.includes('seenControls'),
-    'Runtime bundle must include /btw multi-composer, native right tab, auto-dock sidebar, auto-compact trigger, offline/CLI-auth copy, diagnose(), and seenControls dedup'
+    bundle.code.includes('seenControls') &&
+    bundle.code.includes('missingMount') &&
+    bundle.code.includes('byThread') &&
+    bundle.code.includes('isValidThreadId') &&
+    bundle.code.includes('routeThreadRef') &&
+    bundle.code.includes('updateTopbarStatus') &&
+    bundle.code.includes('showWeeklyInCompact') &&
+    bundle.code.includes('keepWeekly') &&
+    bundle.code.includes('hasTopbar') &&
+    bundle.code.includes('missingTopbar'),
+    'Runtime bundle must include /btw multi-composer, native right tab, auto-dock sidebar, auto-compact trigger, offline/CLI-auth copy, diagnose(), seenControls dedup, missingMount/missingTopbar self-heal, byThread lookup, topbar fallback pill, showWeeklyInCompact, and non-UUID thread extraction'
   );
 
   // 6b. Update-resilience: dynamic port/DB discovery, SQLite schema versioning & ASAR reader

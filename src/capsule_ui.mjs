@@ -5,7 +5,57 @@ import {
 } from './sidebar_ui.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 
-export const UI_VERSION = 13;
+export const UI_VERSION = 15;
+
+const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RESERVED_ROUTE_SEGMENTS = new Set([
+  'new', 'draft', 'settings', 'home', 'projects', 'threads',
+  'login', 'auth', 'welcome', 'empty', 'index', 'app',
+  'null', 'undefined', 'true', 'false',
+]);
+
+export function isValidThreadId(value) {
+  if (typeof value !== 'string') return false;
+  const s = value.trim();
+  if (s.length < 4 || s.length > 256) return false;
+  if (/[\s/?#]/.test(s)) return false;
+  if (RESERVED_ROUTE_SEGMENTS.has(s.toLowerCase())) return false;
+  if (UUID_EXACT_RE.test(s)) return true;
+  if (!/^[a-z0-9][a-z0-9:._-]{3,255}$/i.test(s)) return false;
+  return /[:_-]/.test(s) || (s.length >= 12 && /[a-z]/i.test(s) && /\d/.test(s));
+}
+
+function parseRouteSegments(raw) {
+  const cleaned = String(raw || '').replace(/^#/, '').split('?')[0];
+  return cleaned
+    .split('/')
+    .map(seg => {
+      const t = seg.trim();
+      if (!t) return '';
+      try {
+        return decodeURIComponent(t).trim();
+      } catch {
+        return t;
+      }
+    })
+    .filter(Boolean);
+}
+
+export function extractThreadIdFromRoute(pathname = '', hash = '') {
+  const hashParts = parseRouteSegments(hash);
+  const pathParts = parseRouteSegments(pathname);
+  const parts = hashParts.length > 0 ? hashParts : pathParts;
+  if (parts.length >= 2 && UUID_EXACT_RE.test(parts[0])) {
+    return isValidThreadId(parts[1]) ? parts[1] : '';
+  }
+  if (parts.length >= 2 && parts[0].toLowerCase() === 'threads') {
+    return isValidThreadId(parts[1]) ? parts[1] : '';
+  }
+  if (parts.length === 1 && isValidThreadId(parts[0])) {
+    return parts[0];
+  }
+  return '';
+}
 
 export function buildPresentationCode() {
   return `(() => {
@@ -360,7 +410,9 @@ export const CAPSULE_CSS = `
   #t3-capsule-strip[data-compact="2"] .dk-pill-quota { gap: 6px; }
   #t3-capsule-strip[data-compact="1"] .dk-pill-cache-txt > [data-i18n="cache"],
   #t3-capsule-strip[data-compact="2"] .dk-pill-cache-txt > [data-i18n="cache"] { display: none; }
-  #t3-capsule-strip[data-compact="2"] [data-el="pairWk"] { display: none; }
+  #t3-capsule-strip[data-compact="2"]:not([data-keep-weekly="true"]) [data-el="pairWk"] { display: none; }
+  #t3-capsule-strip[data-compact="2"][data-keep-weekly="true"] .dk-pill { padding: 0 4px; gap: 3px; }
+  #t3-capsule-strip[data-compact="2"][data-keep-weekly="true"] .dk-pill-quota { gap: 4px; }
 `;
 
 export const STRIP_HTML = `
@@ -450,6 +502,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     const ADAPTER = ${adapterJson};
     const UUID_GLOBAL = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
     const UUID_EXACT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const UUID_EXACT_RE = UUID_EXACT;
+    const RESERVED_ROUTE_SEGMENTS = new Set(${JSON.stringify([...RESERVED_ROUTE_SEGMENTS])});
+    ${parseRouteSegments.toString()}
+    ${isValidThreadId.toString()}
+    ${extractThreadIdFromRoute.toString()}
 
     function qFirst(root, sels) {
       if (!root || !Array.isArray(sels)) return null;
@@ -507,6 +564,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     let rightHostEl = null;
     let sidebarInstance = null;
     let topbarBtnEl = null;
+    let topbarMetaEl = null;
+    let lastTopbarSig = '';
     let capsuleTabEl = null;
     let dockEl = null;
     let panelSurfaceEl = null;
@@ -527,8 +586,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     }
 
     function extractRouteThreadId() {
-      const matches = (location.pathname + ' ' + location.hash).match(UUID_GLOBAL);
-      return matches && matches.length ? matches[matches.length - 1] : '';
+      return extractThreadIdFromRoute(location.pathname, location.hash);
     }
 
     function isVisible(el) {
@@ -555,7 +613,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       };
     }
 
-    function readFiberInfo(controls, footer) {
+    function readFiberInfo(controls, footer, sidePane = null) {
       let fiberThreadId = '';
       let modelSelection = null;
       let catalog = null;
@@ -564,22 +622,43 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       let canCompact = false;
       let isSendBusy = false;
       let hasProviderStatuses = false;
+      let foundStatuses = null;
+      let crossedSideBoundary = false;
       try {
         const anchor = controls?.querySelector('button') || footer;
         const fk = anchor && Object.keys(anchor).find(k => k.startsWith('__reactFiber$'));
-        for (let f = fk && anchor[fk], d = 0; f && d < 50; f = f.return, d++) {
+        for (let f = fk && anchor[fk], d = 0; f && d < 60; f = f.return, d++) {
           const p = f.memoizedProps;
-          if (!p || typeof p !== 'object') continue;
-          if (p.isSendBusy === true) isSendBusy = true;
-          if (!fiberThreadId) {
-            const tid = pickFiberProp(p, ADAPTER.fiber.threadId) || p.composerDraftTarget?.threadId || '';
-            if (typeof tid === 'string' && UUID_EXACT.test(tid)) fiberThreadId = tid;
+          const isSideNode = Boolean(sidePane && (f.stateNode === sidePane || (p && typeof p === 'object' && p['data-side-chat-pane'] !== undefined)));
+          if (isSideNode) {
+            if (!fiberThreadId && p && typeof p === 'object') {
+              const sideTid = p['data-side-chat-pane'];
+              if (isValidThreadId(sideTid)) fiberThreadId = String(sideTid).trim();
+            }
+            crossedSideBoundary = true;
           }
-          if (!selectFn) {
+          if (!p || typeof p !== 'object') continue;
+          if (!crossedSideBoundary && p.isSendBusy === true) isSendBusy = true;
+          if (!crossedSideBoundary && !fiberThreadId) {
+            const directTid = pickFiberProp(p, ADAPTER.fiber.threadId);
+            if (isValidThreadId(directTid)) {
+              fiberThreadId = String(directTid).trim();
+            } else {
+              for (const rk of ADAPTER.fiber.threadRef || []) {
+                const ref = p[rk];
+                const candidate = typeof ref === 'string' ? ref : (ref && typeof ref === 'object' ? (ref.threadId ?? ref.id) : '');
+                if (isValidThreadId(candidate)) {
+                  fiberThreadId = String(candidate).trim();
+                  break;
+                }
+              }
+            }
+          }
+          if (!crossedSideBoundary && !selectFn) {
             const fn = pickFiberProp(p, ADAPTER.fiber.modelSelectFn);
             if (typeof fn === 'function') selectFn = fn;
           }
-          if (!compactFn) {
+          if (!crossedSideBoundary && !compactFn) {
             const cFn = pickFiberProp(p, ADAPTER.fiber.compactFn);
             if (typeof cFn === 'function') {
               compactFn = cFn;
@@ -587,11 +666,14 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             }
           }
           const statuses = pickFiberProp(p, ADAPTER.fiber.providerStatuses);
-          if (Array.isArray(statuses) && statuses.length) hasProviderStatuses = true;
-          const sel = pickFiberProp(p, ADAPTER.fiber.modelSelection);
+          if (Array.isArray(statuses) && statuses.length) {
+            hasProviderStatuses = true;
+            if (!foundStatuses) foundStatuses = statuses;
+          }
+          const sel = !crossedSideBoundary ? pickFiberProp(p, ADAPTER.fiber.modelSelection) : null;
           if (!modelSelection && sel?.instanceId) {
-            const st = Array.isArray(statuses)
-              ? statuses.find(s => s?.instanceId === sel.instanceId)
+            const st = Array.isArray(foundStatuses)
+              ? foundStatuses.find(s => s?.instanceId === sel.instanceId)
               : null;
             modelSelection = {
               instanceId: String(sel.instanceId),
@@ -603,9 +685,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
           if (!catalog && Array.isArray(statuses) && statuses.length) {
             catalog = {
-              activeInstanceId: String(sel?.instanceId || ''),
-              activeModel: String(sel?.model || ''),
-              activeOptions: sel?.options && typeof sel.options === 'object' ? sel.options : null,
+              activeInstanceId: String(sel?.instanceId || modelSelection?.instanceId || ''),
+              activeModel: String(sel?.model || modelSelection?.model || ''),
+              activeOptions: (sel?.options && typeof sel.options === 'object' ? sel.options : null) || modelSelection?.options || null,
               instances: statuses
                 .filter(s => s && s.enabled !== false && ((Array.isArray(s.models) && s.models.length > 0) || s.driver === 'antigravity'))
                 .map(s => ({
@@ -617,6 +699,14 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             };
           }
           if (fiberThreadId && modelSelection && catalog && selectFn && compactFn) break;
+          if (crossedSideBoundary && catalog && modelSelection?.displayName && modelSelection?.driver) break;
+        }
+        if (modelSelection && foundStatuses && (!modelSelection.displayName || !modelSelection.driver)) {
+          const st = foundStatuses.find(s => s?.instanceId === modelSelection.instanceId);
+          if (st) {
+            if (!modelSelection.displayName) modelSelection.displayName = String(st.displayName || '');
+            if (!modelSelection.driver) modelSelection.driver = String(st.driver || '');
+          }
         }
       } catch {}
       return { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy, hasProviderStatuses };
@@ -678,14 +768,14 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (!footer || seenControls.has(controls)) continue;
         seenControls.add(controls);
 
-        const { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy } = readFiberInfo(controls, footer);
+        const { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy } = readFiberInfo(controls, footer, sidePane);
         if (!isSidePane && catalog) latestCatalog = catalog;
         else if (!latestCatalog && catalog) latestCatalog = catalog;
         if (!isSidePane && selectFn) liveModelSelectFn = selectFn;
         else if (!liveModelSelectFn && selectFn) liveModelSelectFn = selectFn;
 
         const sideAttrTid = sidePane?.getAttribute('data-side-chat-pane') || '';
-        const threadId = fiberThreadId || (UUID_EXACT.test(sideAttrTid) ? sideAttrTid : (!isSidePane ? extractRouteThreadId() : ''));
+        const threadId = fiberThreadId || (isValidThreadId(sideAttrTid) ? sideAttrTid.trim() : (!isSidePane ? extractRouteThreadId() : ''));
         const shellWidth = Math.round(shell.getBoundingClientRect().width || footer.getBoundingClientRect().width || 800);
 
         out.push({
@@ -785,6 +875,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       const strip = host.shadowRoot.getElementById('t3-capsule-strip');
       if (!strip) return;
       strip.dataset.compact = compactTier;
+      strip.dataset.keepWeekly = payload?.prefs?.showWeeklyInCompact === true ? 'true' : 'false';
       if (!payload) return;
 
       const ui = globalThis.__t3CapsuleUI;
@@ -995,7 +1086,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         }
 
         const compactTier = shellWidth < 430 ? '2' : shellWidth < 580 ? '1' : '0';
-        const slotData = payloadMap?.slots ? payloadMap.slots[slotId] : payloadMap;
+        const slotData = payloadMap?.slots
+          ? (payloadMap.slots[slotId] || (target.threadId && payloadMap.byThread?.[target.threadId]) || null)
+          : payloadMap;
         renderHostPayload(host, slotData, compactTier);
       }
       return true;
@@ -1014,7 +1107,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             if (!patch || typeof patch !== 'object') return;
             currentPrefs = { ...currentPrefs, ...patch };
             pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
-            if ('showSideChatCapsules' in patch && latestPayload) mountAndRenderBottom(latestPayload);
+            if (('showSideChatCapsules' in patch || 'showWeeklyInCompact' in patch || 'hideUnavailableQuota' in patch) && latestPayload) {
+              mountAndRenderBottom(latestPayload);
+              const primaryData = latestPayload?.primary || (latestPayload?.slots ? Object.values(latestPayload.slots)[0] : latestPayload);
+              updateTopbarStatus(primaryData, hostsBySlot.size > 0);
+            }
             if ('showRightSidebar' in patch || 'rightSidebarWidth' in patch) {
               if ('showRightSidebar' in patch) dockForcedOpen = patch.showRightSidebar !== false;
               syncRightPanel();
@@ -1120,13 +1217,68 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         btn.title = 'agy-capsule';
         btn.setAttribute('aria-label', 'agy-capsule');
         btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;border:0;background:transparent;cursor:pointer;padding:0;pointer-events:auto;flex-shrink:0;opacity:0.9;';
-        btn.innerHTML = LOGO_SVG.replace('width="16" height="16"', 'width="16" height="16"');
+        btn.innerHTML = LOGO_SVG.replace('width="16" height="16"', 'width="16" height="16"') + '<span class="t3-capsule-topbar-meta" style="display:none;white-space:nowrap;"></span>';
+        topbarMetaEl = btn.querySelector('.t3-capsule-topbar-meta');
+        lastTopbarSig = '';
         btn.addEventListener('click', e => {
           e.stopPropagation();
           toggleRightPanel();
         });
         host.insertBefore(btn, host.firstChild);
         topbarBtnEl = btn;
+      }
+    }
+
+    function updateTopbarStatus(primaryData, hasFooter) {
+      if (!topbarBtnEl || !topbarMetaEl) return;
+      const ui = globalThis.__t3CapsuleUI;
+      const v = ui.computeView({ ...(primaryData || {}), prefs: primaryData?.prefs || currentPrefs });
+      const parts = [];
+      if (!(v.hideUnavailableQuota && v.groups.length > 0 && v.b5hMissing)) parts.push('5h ' + v.pill5h);
+      if (!(v.hideUnavailableQuota && v.groups.length > 0 && v.bWkMissing)) parts.push('wk ' + v.pillWk);
+      const mode = hasFooter ? 'icon' : 'pill';
+      let label = '';
+      if (mode === 'pill') {
+        if (parts.length && parts.some(p => !p.endsWith('--%'))) label = parts.join(' · ');
+        else if (v.groups.length === 0) label = '--%';
+        else label = parts.join(' · ') || '--%';
+      }
+      const tone = (v.tone5h === 'error' || v.toneWk === 'error')
+        ? 'error'
+        : (v.tone5h === 'warning' || v.toneWk === 'warning')
+          ? 'warning'
+          : '';
+      const tip = label
+        ? ('agy-capsule · ' + label)
+        : (parts.length ? ('agy-capsule · ' + parts.join(' · ')) : 'agy-capsule');
+      const sig = mode + '|' + label + '|' + tone + '|' + tip;
+      if (sig === lastTopbarSig) return;
+      lastTopbarSig = sig;
+      topbarBtnEl.title = tip;
+      if (mode === 'pill') {
+        topbarBtnEl.style.width = 'auto';
+        topbarBtnEl.style.height = '26px';
+        topbarBtnEl.style.padding = '0 8px 0 6px';
+        topbarBtnEl.style.gap = '5px';
+        topbarBtnEl.style.borderRadius = '9999px';
+        topbarBtnEl.style.background = 'var(--secondary, rgba(128,128,128,0.14))';
+        topbarBtnEl.style.border = '1px solid var(--border, rgba(128,128,128,0.22))';
+        topbarBtnEl.style.fontSize = '11.5px';
+        topbarBtnEl.style.fontWeight = '500';
+        topbarBtnEl.style.fontVariantNumeric = 'tabular-nums';
+        topbarBtnEl.style.color = tone === 'error' ? '#e06c75' : tone === 'warning' ? '#d4940a' : 'var(--foreground, inherit)';
+        topbarMetaEl.textContent = label;
+        topbarMetaEl.style.display = 'inline';
+      } else {
+        topbarBtnEl.style.width = '28px';
+        topbarBtnEl.style.height = '28px';
+        topbarBtnEl.style.padding = '0';
+        topbarBtnEl.style.gap = '0';
+        topbarBtnEl.style.borderRadius = '8px';
+        topbarBtnEl.style.background = 'transparent';
+        topbarBtnEl.style.border = '0';
+        topbarBtnEl.style.color = 'inherit';
+        topbarMetaEl.style.display = 'none';
       }
     }
 
@@ -1302,6 +1454,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       unmountDock();
       topbarBtnEl?.remove();
       topbarBtnEl = null;
+      topbarMetaEl = null;
+      lastTopbarSig = '';
       sidebarInstance?.dispose?.();
       sidebarInstance = null;
       rightHostEl?.remove();
@@ -1310,10 +1464,19 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
     globalThis.__t3CapsuleDeck?.dispose?.();
 
+    function isHostMountedCorrectly(t, h) {
+      if (!t || !h || !h.isConnected) return false;
+      return t.mode === 'resting'
+        ? (h.parentElement === t.controls && t.controls.lastElementChild === h)
+        : (h.parentElement === t.controls.parentElement && h.previousElementSibling === t.controls);
+    }
+
     const checkLayout = () => {
       syncRightPanel();
       if (!latestPayload) return;
       const composers = findComposers();
+      const primaryData = latestPayload?.primary || (latestPayload?.slots ? Object.values(latestPayload.slots)[0] : latestPayload);
+      updateTopbarStatus(primaryData, composers.length > 0);
       const activeSlots = new Set(composers.map(c => c.slotId));
       let needsSync = composers.length !== hostsBySlot.size;
       if (!needsSync) {
@@ -1321,10 +1484,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           const h = hostsBySlot.get(t.slotId);
           const compact = t.shellWidth < 430 ? '2' : t.shellWidth < 580 ? '1' : '0';
           const strip = h?.shadowRoot?.getElementById('t3-capsule-strip');
-          const mountedOk = h && (t.mode === 'resting'
-            ? (h.parentElement === t.controls && t.controls.lastElementChild === h)
-            : (h.parentElement === t.controls.parentElement && h.previousElementSibling === t.controls));
-          if (!mountedOk || strip?.dataset?.compact !== compact) { needsSync = true; break; }
+          if (!isHostMountedCorrectly(t, h) || strip?.dataset?.compact !== compact) { needsSync = true; break; }
         }
       }
       if (!needsSync) {
@@ -1384,7 +1544,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'inert', 'aria-hidden'],
+        attributeFilter: ['class', 'inert', 'aria-hidden', 'hidden'],
       });
       scheduleCheckLayout();
       return true;
@@ -1401,6 +1561,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         const primary = composers.find(c => !c.isSidePane) || composers[0] || null;
         const sideComp = composers.find(c => c.isSidePane) || null;
         const rightOpen = currentRightMode === 'native-tab' ? capsuleTabActive : currentRightMode === 'dock';
+        const hasTopbarHost = Boolean(qFirst(document, ADAPTER.selectors.topbarControls));
         const wantUsage = Boolean(
           (rightOpen && currentRightView === 'stats') &&
           (currentPrefs.showUsageActivity !== false || currentPrefs.showModelUsage !== false)
@@ -1412,6 +1573,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           threadId: primary?.threadId || extractRouteThreadId(),
           sideThreadId: sideComp?.threadId || '',
           hasFooter: composers.length > 0,
+          missingMount: composers.some(c => !isHostMountedCorrectly(c, hostsBySlot.get(c.slotId))),
+          hasTopbar: hasTopbarHost,
+          missingTopbar: Boolean(hasTopbarHost && (!topbarBtnEl || !topbarBtnEl.isConnected)),
           hasRightPanel: Boolean(qFirst(document, ADAPTER.selectors.rightPanel) || qFirst(document, ADAPTER.selectors.conversationArea)),
           rightPanelMode: currentRightMode,
           rightPanelOpen: rightOpen,
@@ -1469,7 +1633,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           bridgePort: currentBridgePort,
         });
         const bottomOk = mountAndRenderBottom(payload);
-        return Boolean(bottomOk || rightHostEl?.isConnected);
+        updateTopbarStatus(primaryData, bottomOk);
+        return Boolean(bottomOk || rightHostEl?.isConnected || topbarBtnEl?.isConnected);
       },
       applyUsage(usage) {
         latestUsage = usage;
@@ -1495,7 +1660,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         }
         const composers = findComposers();
         const primary = composers.find(c => !c.isSidePane) || composers[0] || null;
-        const fiberInfo = primary ? readFiberInfo(primary.controls, primary.footer) : null;
+        const primarySidePane = primary?.isSidePane ? qClosest(primary.shell, ADAPTER.selectors.sideChatPane) : null;
+        const fiberInfo = primary ? readFiberInfo(primary.controls, primary.footer, primarySidePane) : null;
         const fiber = {
           threadId: Boolean(fiberInfo?.fiberThreadId),
           modelSelection: Boolean(fiberInfo?.modelSelection),

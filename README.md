@@ -8,9 +8,9 @@ Zero-dependency bottom-bar telemetry, quota capsule, and right-side `agy-capsule
 - **Desktop-Free Live Quota (`agy` CLI `statusLine` Bridge)**: Displays live Gemini + Claude `5h` and `weekly` remaining percentages **without opening Antigravity Desktop GUI**, via official `agy` CLI `statusLine` telemetry (sign in once with `agy`)
 - **Right-Side `agy-capsule` Panel (`统计 | 设置 | 模型`)**:
   - **统计**: Context & cache breakdown, multi-pool quota rings/bars, **`token activity`** 53-week GitHub-style contribution heatmap (`daily | weekly`), and **`usage by model`** stacked bar chart (`day | week | month`, `‹ / ›` paging)
-  - **设置**: Live toggles for `settingsLanguage`, `language`, `panelLayout`, `density`, `labelCase`, `quotaIndicator`, `cacheIndicator`, `resetFormat`, `usageScope` (`t3` / `all`), column field order drag/toggle editor, `/btw` side-chat capsules, cache warning thresholds, and **auto-compact context** (`autoCompactEnabled` + `autoCompactThresholdPct`, default `85%`, dispatches `/compact` via React Fiber without touching draft text)
+  - **设置**: Live toggles for `settingsLanguage`, `language`, `panelLayout`, `density`, `labelCase`, `quotaIndicator`, `cacheIndicator`, `resetFormat`, `usageScope` (`t3` / `all`), column field order drag/toggle editor, `/btw` side-chat capsules, narrow-bar weekly quota (`showWeeklyInCompact`), cache warning thresholds, and **auto-compact context** (`autoCompactEnabled` + `autoCompactThresholdPct`, default `85%`, dispatches `/compact` via React Fiber without touching draft text)
   - **模型**: T3 provider account & model switcher with elemental dots and thinking-level pills + interactive elemental effort & Orchestrator preview
-  - Integrates politely as `[logo] agy-capsule` tab when T3's right panel is open (without stealing focus from an active `/btw` chat), or auto-docks beside the conversation when closed (`#t3-capsule-topbar-toggle` button in workspace controls).
+  - Integrates politely as `[logo] agy-capsule` tab when T3's right panel is open (without stealing focus from an active `/btw` chat), or auto-docks beside the conversation when closed (`#t3-capsule-topbar-toggle` button in workspace controls; automatically expands into a compact `5h / wk` quota pill on pages without a composer).
 
 ---
 
@@ -38,8 +38,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3
 ```
 
 - `scripts/setup-windows.ps1` 会：
-  1. 为桌面、开始菜单、任务栏（`User Pinned\TaskBar` / `StartMenu`）中所有 `*T3 Code*.lnk` 补全 `--remote-debugging-port=0`；
-  2. 注册 Windows 登录自启任务 **`T3CodeCapsule`**（通过 `scripts/launch-hidden.vbs` 无黑窗运行 `node src\injector.mjs --relaunch-if-no-cdp`）。
+  1. 为桌面（含公共桌面）、开始菜单（含公共开始菜单）、任务栏（`User Pinned\TaskBar` / `StartMenu`）中所有 `*T3 Code*.lnk` 以及 `HKCU\...\Run` 自启项补全 `--remote-debugging-port=0`；
+  2. 注册 Windows 登录自启与 5 分钟保活任务 **`T3CodeCapsule`**（通过 `scripts/launch-hidden.vbs` 检查进程存活后无黑窗运行 `node src\injector.mjs --relaunch-if-no-cdp`，并由 `.injector.lock` 单实例锁防止重复拉起）。
 - 如需手动启动当前会话：运行 `D:\AI_tools\agy_downloads\t3code-capsule\start-windows.cmd` 或 `Start-ScheduledTask -TaskName 'T3CodeCapsule'`。
 - 在终端运行一次 `agy` 登录后即可不打开 Antigravity Desktop 实时显示配额（如需按旧方式后台自动拉起桌面版，可在 `config.json` 设 `"autoLaunchAntigravityForQuota": true`）。
 - *(卸载开机自启与还原快捷方式：`scripts\setup-windows.ps1 -Remove`)*
@@ -70,8 +70,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3
    - 用 Node 内置 `node:sqlite` 只读查询 `~/.t3/userdata/statev2.sqlite`（自动适配高版本 `statev*.sqlite` 与 `orchestration_v*_projection_*`），将 `threadId` 映射到 `{ providerInstanceId, nativeThreadId, model }`。
    - 再定位到 `<t3UserData>/providers/antigravity/<sha256(providerInstanceId)>/antigravity-acp/conversations/<nativeThreadId>.db`，解码 `gen_metadata` 与 `steps` 的 protobuf 字段，识别压缩周期，拆分 `turn0 / read / think / write`、`cache %`、`TTFT`、`tok/s` 及本轮累计 `turnMetrics`。
    - 同时由 `src/usage_history.mjs` 扫描本机对话历史（按 `usageScope`: `t3` 或 `all`），聚合 **`token activity`** 53 周热力图与 **`usage by model`** 分模型堆叠柱状图（跨文件同 ID 响应去重，不落盘）。
-4. **T3 Code 双态、多输入框并发挂载与右侧边栏礼貌共存**：
-   - 支持同时挂载主会话与 `/btw` 右侧边栏（`[data-side-chat-pane]`）底边栏，并在宽度 `< 580px` / `< 430px` 时自动紧凑排版。
+4. **T3 Code 双态、多输入框并发挂载、无输入框兜底与右侧边栏礼貌共存**：
+   - 支持同时挂载主会话与 `/btw` 右侧边栏（`[data-side-chat-pane]`）底边栏，并在宽度 `< 580px` / `< 430px` 时自动紧凑排版（可选开启 `showWeeklyInCompact` 在 `< 430px` 窄边栏保留周额度）；在无输入框页面（如设置页/空白区），右上角 `#t3-capsule-topbar-toggle` 自动展开为紧凑 `5h / wk` 配额胶囊。
    - 当原生右侧面板已打开（例如 `/btw` 边栏）时，右侧标签栏追加 `[logo] agy-capsule` 标签且默认不抢焦点；无原生右侧面板且 `showRightSidebar !== false` 时自动在工作区右侧停靠可拖拽调宽的 `agy-capsule` 面板。
 5. **合规多源配额解析、账号隔离与限额归零叠加（`.quota-cache.json` v2 + `state*.sqlite`）**：
    - 优先级：可选 `quotaUrl` -> Antigravity Desktop CDP（若已运行）-> **`agy` CLI 官方 `statusLine` 桥接（免开桌面版）** -> T3 原生配额 -> `.quota-cache.json` v2。

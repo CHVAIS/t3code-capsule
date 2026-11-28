@@ -596,6 +596,7 @@ export const SIDEBAR_HTML = `
         <div class="settings-scope" data-i18n="featuresSection"></div>
         ${renderCheckCard({ id: 'opt-right-sidebar', key: 'showRightSidebar', checked: true })}
         ${renderCheckCard({ id: 'opt-side-chat', key: 'showSideChatCapsules', checked: true })}
+        ${renderCheckCard({ id: 'opt-weekly-compact', key: 'showWeeklyInCompact', checked: false, tip: 'showWeeklyInCompactTip' })}
         ${renderCheckCard({ id: 'opt-cache-footer', key: 'showCacheInFooter', checked: true })}
         <div class="setting-card setting-option-card" data-setting-card="showContextBreakdown" data-layout-key="contextLayout" data-layout="columns" data-checked="true">
           <div class="setting-head">
@@ -696,7 +697,10 @@ export function buildSidebarRuntimeCode() {
         labelCase: 'Label casing', lowercase: 'Lowercase', titlecase: 'Title case',
         quotaIndicator: 'Quota indicator', cacheIndicator: 'Cache indicator', cacheIndicatorIcon: 'Icon', ring: 'Ring', bar: 'Bar',
         resetFormat: 'Reset countdown', compactTime: 'Compact', localizedTime: 'Localized', localizedTimeSample: '4 hr 55 min',
-        showRightSidebar: 'Auto-dock right sidebar', showSideChatCapsules: 'Side chat (/btw) capsules', showCacheInFooter: 'Show cache % in footer',
+        showRightSidebar: 'Auto-dock right sidebar', showSideChatCapsules: 'Side chat (/btw) capsules',
+        showWeeklyInCompact: 'Keep weekly quota in narrow bar',
+        showWeeklyInCompactTip: 'Also shows weekly quota inside narrow (<430px) /btw side-chat composers.',
+        showCacheInFooter: 'Show cache % in footer',
         showContextBreakdown: 'Context breakdown', contextLayout: 'Context layout', layoutColumns: 'Columns', layoutRows: 'Rows', markerSquare: 'Square', markerDot: 'Dot',
         fieldName: 'Name', fieldValue: 'Value', fieldPercent: '%', fieldDragTip: 'Drag to reorder columns; toggle to show/hide.',
         highlightActiveModel: 'Highlight active model', hideUnavailableQuota: 'Hide absent quota windows',
@@ -723,7 +727,10 @@ export function buildSidebarRuntimeCode() {
         labelCase: '面板大小写', lowercase: '全小写', titlecase: '首字母大写',
         quotaIndicator: '额度图形', cacheIndicator: '缓存图形', cacheIndicatorIcon: '图标', ring: '圆环', bar: '进度条',
         resetFormat: '重置倒计时', compactTime: '简写', localizedTime: '本地化', localizedTimeSample: '4小时55分',
-        showRightSidebar: '自动停靠右侧面板', showSideChatCapsules: '侧边聊天 (/btw) 胶囊', showCacheInFooter: '底栏显示缓存命中率',
+        showRightSidebar: '自动停靠右侧面板', showSideChatCapsules: '侧边聊天 (/btw) 胶囊',
+        showWeeklyInCompact: '窄边栏保留周额度',
+        showWeeklyInCompactTip: '在右侧 /btw 等窄输入框（<430px）中也同时显示每周额度。',
+        showCacheInFooter: '底栏显示缓存命中率',
         showContextBreakdown: '上下文明细', contextLayout: '上下文样式', layoutColumns: '竖线', layoutRows: '横条', markerSquare: '方块', markerDot: '圆点',
         fieldName: '名称', fieldValue: '数值', fieldPercent: '百分比', fieldDragTip: '拖动调整顺序，开关控制显示或隐藏。',
         highlightActiveModel: '突出当前模型', hideUnavailableQuota: '隐藏不存在的配额窗口',
@@ -750,7 +757,10 @@ export function buildSidebarRuntimeCode() {
         labelCase: '面板大小寫', lowercase: '全小寫', titlecase: '首字母大寫',
         quotaIndicator: '額度圖形', cacheIndicator: '快取圖形', cacheIndicatorIcon: '圖示', ring: '圓環', bar: '進度條',
         resetFormat: '重設倒數', compactTime: '簡寫', localizedTime: '在地化', localizedTimeSample: '4小時55分',
-        showRightSidebar: '自動停靠右側面板', showSideChatCapsules: '側邊聊天 (/btw) 膠囊', showCacheInFooter: '底欄顯示快取命中率',
+        showRightSidebar: '自動停靠右側面板', showSideChatCapsules: '側邊聊天 (/btw) 膠囊',
+        showWeeklyInCompact: '窄邊欄保留每週額度',
+        showWeeklyInCompactTip: '在右側 /btw 等窄輸入框（<430px）中也同時顯示每週額度。',
+        showCacheInFooter: '底欄顯示快取命中率',
         showContextBreakdown: '上下文明細', contextLayout: '上下文樣式', layoutColumns: '豎線', layoutRows: '橫條', markerSquare: '方塊', markerDot: '圓點',
         fieldName: '名稱', fieldValue: '數值', fieldPercent: '百分比', fieldDragTip: '拖動調整順序，開關控制顯示或隱藏。',
         highlightActiveModel: '突出目前模型', hideUnavailableQuota: '隱藏不存在的配額視窗',

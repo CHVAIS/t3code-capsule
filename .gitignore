@@ -6,3 +6,4 @@ config.json
 .DS_Store
 Thumbs.db
 capsule.log.1
+.injector.lock

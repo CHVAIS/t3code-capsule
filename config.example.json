@@ -30,6 +30,7 @@
   "showRightSidebar": true,
   "rightSidebarWidth": 332,
   "showSideChatCapsules": true,
+  "showWeeklyInCompact": false,
   "showRequestMetrics": true,
   "showTurnMetrics": false,
   "showUsageActivity": true,

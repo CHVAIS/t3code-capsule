@@ -8,7 +8,7 @@ import { closeSync, openSync, readSync } from 'node:fs';
 export const T3_DOM_SELECTORS = Object.freeze({
   composerShells: ['[data-slot="composer-shell"]', 'form[data-chat-composer-form="true"]'],
   composerFooter: ['[data-chat-composer-footer="true"]'],
-  composerFooterControls: ['[data-chat-composer-controls="footer"]'],
+  composerFooterControls: ['[data-chat-composer-controls="footer"]', '[data-chat-composer-footer-controls="true"]'],
   composerRestingControls: ['[data-chat-composer-resting-controls="true"]'],
   sideChatPane: ['[data-side-chat-pane]', '[data-testid="side-thread-pane"]'],
   rightPanel: ['[data-workspace-area="panel"]'],
@@ -20,7 +20,8 @@ export const T3_DOM_SELECTORS = Object.freeze({
 });
 
 export const T3_FIBER_PROPS = Object.freeze({
-  threadId: ['activeThreadId'],
+  threadId: ['activeThreadId', 'threadId'],
+  threadRef: ['routeThreadRef', 'composerDraftTarget', 'threadRef', 'activeThread'],
   modelSelection: ['activeThreadModelSelection', 'reportedModelSelection', 'activeProjectDefaultModelSelection'],
   modelSelectFn: ['onProviderModelSelect'],
   compactFn: ['onCompactContext'],
