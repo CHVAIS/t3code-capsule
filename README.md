@@ -1,46 +1,89 @@
 # t3code-capsule
 
-Zero-dependency bottom-bar capsule & nested hover/click popovers for **T3 Code** (reproducing the Antigravity `agy-capsule` UX):
+Zero-dependency bottom-bar telemetry, quota capsule, and right-side `agy-capsule` statistics/settings/model panel for **T3 Code** (`macOS` & `Windows`), with **zero `node_modules`** and **no `app.asar` patching**:
 
 - **Native Model Selector** kept untouched on the left
-- **Context + Speed Capsule**: `XX% · XX.X tok/s` (with color-coded breathing status dot) + nested popover showing `cache XX%`, `used / limit`, 4-segment progress bar (`turn0`, `read`, `think`, `write`), and `TTFT` / speed
-- **Quota Capsule**: `5h XX%` + `weekly XX%` + nested popover showing grouped `5 hours` / `weekly` rings & reset countdowns (`Gemini`, `Claude`, etc.)
+- **Context + Cache + Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline, with a nested hover/click popover showing `used / limit`, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), `TTFT–duration`, and `tok/s` (15s color hold)
+- **Quota Pill (`5h XX%` + `weekly XX%`)**: Auto-matches active model pool (`Gemini`, `Claude`, `Codex`) + nested hover/click popover showing active account label, all pools' `5 hours` / `weekly` rings & reset countdowns, and `Cooldown (other accounts)`
+- **Desktop-Free Live Quota (`agy` CLI `statusLine` Bridge)**: Displays live Gemini + Claude `5h` and `weekly` remaining percentages **without opening Antigravity Desktop GUI**, via official `agy` CLI `statusLine` telemetry (sign in once with `agy`)
+- **Right-Side `agy-capsule` Panel (`统计 | 设置 | 模型`)**:
+  - **统计**: Context & cache breakdown, multi-pool quota rings/bars, **`token activity`** 53-week GitHub-style contribution heatmap (`daily | weekly`), and **`usage by model`** stacked bar chart (`day | week | month`, `‹ / ›` paging)
+  - **设置**: Live toggles for `settingsLanguage`, `language`, `panelLayout`, `density`, `labelCase`, `quotaIndicator`, `cacheIndicator`, `resetFormat`, `usageScope` (`t3` / `all`), column field order drag/toggle editor, `/btw` side-chat capsules, cache warning thresholds, and **auto-compact context** (`autoCompactEnabled` + `autoCompactThresholdPct`, default `85%`, dispatches `/compact` via React Fiber without touching draft text)
+  - **模型**: T3 provider account & model switcher with elemental dots and thinking-level pills + interactive elemental effort & Orchestrator preview
+  - Integrates politely as `[logo] agy-capsule` tab when T3's right panel is open (without stealing focus from an active `/btw` chat), or auto-docks beside the conversation when closed (`#t3-capsule-topbar-toggle` button in workspace controls).
 
-## Requirements
+---
 
-- **Node.js >= 22.5** (uses built-in `node:sqlite`, `WebSocket`, `fetch`, `http`, `crypto` — zero `npm install`, zero `node_modules`)
-- T3 Code launched with `--remote-debugging-port=0`
+## macOS 快速使用（下次在 Mac 直接跑这三行）
 
-## Quick Start (Windows)
-
-1. When no active tasks are running in T3 Code, add `--remote-debugging-port=0` to your T3 Code shortcuts (preview first with `-DryRun`):
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-windows.ps1 -DryRun
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
-   ```
-   *(To revert shortcuts later: `scripts\setup-windows.ps1 -Remove`)*
-2. Fully quit T3 Code and reopen it from the updated shortcut.
-3. Run `start-windows.cmd` (or `node src/injector.mjs`).
-
-## Quick Start (macOS / Linux)
+要求：**Node.js >= 22.5**（使用内置 `node:sqlite` / `WebSocket` / `fetch`，无需 `npm install`）
 
 ```bash
-git clone <your-repo-url>
-cd t3code-capsule
-chmod +x scripts/start-macos.sh
-./scripts/start-macos.sh --launch-t3
+git clone https://github.com/CHVAIS/t3code-capsule.git ~/t3code-capsule
+cd ~/t3code-capsule && chmod +x scripts/start-macos.sh
+./scripts/start-macos.sh --install-skill
 ```
 
-## Multi-Source Quota Support
+- **免开桌面端实时配额（推荐）**：只需在终端运行一次 `agy` 完成登录并 `Ctrl+D` 退出，之后 `t3code-capsule` 会按 `agyCliQuotaIntervalSec`（默认 `60s`）后台静默刷新 `Gemini` 与 `Claude` 配额。
+- `--install-skill` 会自动将仓库内置的全局 Skill（`skills/t3code-bottom-capsule/SKILL.md`）安装到 `~/.gemini/config/skills/t3code-bottom-capsule/SKILL.md` 并关联到 T3 Code 的 Antigravity profile。
+- `start-macos.sh` 会自动检测 `/Applications/T3 Code.app` / `T3 Code (Beta).app`（及任何 `T3 Code*.app`）：如果未启动或当前实例未开启 `--remote-debugging-port=0`，会自动重开补齐参数并挂载底边栏胶囊与右侧边栏（禁止自动重开加 `--no-relaunch`；如需同步用调试端口开 Antigravity 桌面端可加 `--with-agy`）。
 
-1. **Antigravity Desktop CDP Bridge (default `enableAntigravityCdpBridge: true`)**: When Antigravity Desktop is running with `--remote-debugging-port=0`, reads live `5 hours` / `weekly` quotas across all model groups (`Gemini`, `Claude`, etc.).
-2. **T3 Code Native Limits**: Automatically falls back to T3 Code's built-in provider limits (Claude, Codex, Grok, etc.) when present in the active view.
-3. **Optional HTTP JSON Endpoint (`quotaUrl`)** & **Local T3 Bridge (`http://127.0.0.1:47831/t3-quota.json`)**: Outputs standard T3 Code `HttpQuotaResponse` v1 JSON.
+---
 
-Copy `config.example.json` to `config.json` to customize language (`"en"` or `"zh-CN"`), thresholds, or HTTP endpoints.
+## Windows 快速使用（含开机自启与无控制台后台运行）
 
-## Verify
-
-```bash
-node test/verify.mjs
+```powershell
+git clone https://github.com/CHVAIS/t3code-capsule.git D:\AI_tools\agy_downloads\t3code-capsule
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3code-capsule\scripts\setup-windows.ps1
 ```
+
+- `scripts/setup-windows.ps1` 会：
+  1. 为桌面、开始菜单、任务栏（`User Pinned\TaskBar` / `StartMenu`）中所有 `*T3 Code*.lnk` 补全 `--remote-debugging-port=0`；
+  2. 注册 Windows 登录自启任务 **`T3CodeCapsule`**（通过 `scripts/launch-hidden.vbs` 无黑窗运行 `node src\injector.mjs --relaunch-if-no-cdp`）。
+- 如需手动启动当前会话：运行 `D:\AI_tools\agy_downloads\t3code-capsule\start-windows.cmd` 或 `Start-ScheduledTask -TaskName 'T3CodeCapsule'`。
+- 在终端运行一次 `agy` 登录后即可不打开 Antigravity Desktop 实时显示配额（如需按旧方式后台自动拉起桌面版，可在 `config.json` 设 `"autoLaunchAntigravityForQuota": true`）。
+- *(卸载开机自启与还原快捷方式：`scripts\setup-windows.ps1 -Remove`)*
+
+---
+
+## T3 Code 升级防失效机制与诊断
+
+- **动态路径与版本发现 (`src/paths.mjs`, `src/injector.mjs`)**：自动扫描 `T3 Code*.exe` / `T3 Code*.app`、`t3code-v*` 下最新的 `DevToolsActivePort` 及 `statev*.sqlite`。
+- **升级后自动修复快捷方式**：检测到 T3 Code 可执行文件或 `app.asar` 版本变化（通过 `.t3-install-state.json` 比对）时，自动无感执行 `setup-windows.ps1 -NoAutoStart` 修复被安装包覆盖的快捷方式参数。
+- **集中适配层 (`src/t3_adapter.mjs`)**：所有 T3 Code DOM 选择器、React Fiber 属性名与 SQLite 表前缀版本集中维护，避免散落硬编码。
+- **一键诊断 (`scripts/doctor.mjs` & `GET /api/doctor`)**：
+  ```bash
+  node scripts/doctor.mjs
+  ```
+  自动检查 Node 版本、T3 安装路径与 `app.asar` 版本、快捷方式与 `T3CodeCapsule` 任务状态、CDP 连通性、`state*.sqlite` 表结构、页面 DOM/Fiber 命中率及桥接配额状态（若 T3 升级改动了选择器还会列出候选 `[data-*]` 属性协助快速适配）。
+
+---
+
+## 核心架构与踩坑总结（Core Architecture & Key Lessons）
+
+1. **零侵入外部 CDP + Shadow DOM 注入（不改 `asar`、零依赖）**：
+   - 通过 Electron 的 `DevToolsActivePort` 连接页面，注入隔离的底部 Shadow DOM（`#t3-capsule-host`）与右侧栏 Shadow DOM（`#t3-capsule-sidebar-host`），T3 Code 版本升级不会被覆盖，且无任何 `node_modules` 磁盘占用。
+2. **自定义协议 + Hash 路由会话提取**：
+   - T3 Code Desktop 页面路由为 `t3code://app/#/<environmentId>/<threadId>`（`location.pathname` 恒为 `/`），因此必须从 `location.pathname + ' ' + location.hash` 提取最后一个 UUID 作为当前 `threadId`。
+3. **双数据库只读链路（`state*.sqlite` -> `conversations/<id>.db`）**：
+   - 用 Node 内置 `node:sqlite` 只读查询 `~/.t3/userdata/statev2.sqlite`（自动适配高版本 `statev*.sqlite` 与 `orchestration_v*_projection_*`），将 `threadId` 映射到 `{ providerInstanceId, nativeThreadId, model }`。
+   - 再定位到 `<t3UserData>/providers/antigravity/<sha256(providerInstanceId)>/antigravity-acp/conversations/<nativeThreadId>.db`，解码 `gen_metadata` 与 `steps` 的 protobuf 字段，识别压缩周期，拆分 `turn0 / read / think / write`、`cache %`、`TTFT`、`tok/s` 及本轮累计 `turnMetrics`。
+   - 同时由 `src/usage_history.mjs` 扫描本机对话历史（按 `usageScope`: `t3` 或 `all`），聚合 **`token activity`** 53 周热力图与 **`usage by model`** 分模型堆叠柱状图（跨文件同 ID 响应去重，不落盘）。
+4. **T3 Code 双态、多输入框并发挂载与右侧边栏礼貌共存**：
+   - 支持同时挂载主会话与 `/btw` 右侧边栏（`[data-side-chat-pane]`）底边栏，并在宽度 `< 580px` / `< 430px` 时自动紧凑排版。
+   - 当原生右侧面板已打开（例如 `/btw` 边栏）时，右侧标签栏追加 `[logo] agy-capsule` 标签且默认不抢焦点；无原生右侧面板且 `showRightSidebar !== false` 时自动在工作区右侧停靠可拖拽调宽的 `agy-capsule` 面板。
+5. **合规多源配额解析、账号隔离与限额归零叠加（`.quota-cache.json` v2 + `state*.sqlite`）**：
+   - 优先级：可选 `quotaUrl` -> Antigravity Desktop CDP（若已运行）-> **`agy` CLI 官方 `statusLine` 桥接（免开桌面版）** -> T3 原生配额 -> `.quota-cache.json` v2。
+   - 严格按 `emailHash` 隔离多账号缓存并在 `quotaStaleLimitSec = 180`s 后失效至 `--%`，同时叠加 `statev2.sqlite` 的 `usage_limit` 错误在浮层显示当前账号 0% 重置倒计时与其他冷却中账号。
+   - 本地桥接端口默认 `http://127.0.0.1:47831`：提供 `/health`、`/t3-quota.json`、`/api/status`、`/api/doctor`、`GET/POST /api/settings` 及 `/api/usage`。
+
+---
+
+## 个性化配置与自检
+
+- 复制 `config.example.json` 为 `config.json`（或在右侧 `设置` 页签实时调整，自动持久化到 `config.json`）。
+- 运行自检与升级诊断：
+  ```bash
+  node test/verify.mjs
+  node scripts/doctor.mjs
+  ```

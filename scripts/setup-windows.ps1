@@ -1,11 +1,19 @@
 param(
   [switch]$DryRun,
   [switch]$Remove,
+  [switch]$NoAutoStart,
   [int]$Port = 0
 )
 
 $ErrorActionPreference = 'Stop'
 $flag = "--remote-debugging-port=$Port"
+$rootDir = Split-Path -Parent $PSScriptRoot
+$vbsPath = Join-Path $PSScriptRoot 'launch-hidden.vbs'
+$taskName = 'T3CodeCapsule'
+$runKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runValueName = 'T3CodeCapsule'
+$wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$wscriptArgs = "//B //NoLogo `"$vbsPath`""
 
 $roots = @(
   "$env:USERPROFILE\Desktop",
@@ -60,8 +68,42 @@ foreach ($item in $shortcuts) {
   }
 }
 
+if (-not $NoAutoStart) {
+  $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+  $legacyRun = (Get-ItemProperty -Path $runKeyPath -Name $runValueName -ErrorAction SilentlyContinue).$runValueName
+  if ($Remove) {
+    if ($existingTask) {
+      Write-Host "[REMOVE AUTOSTART TASK] $taskName"
+      if (-not $DryRun) {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+      }
+    } else {
+      Write-Host "[UNCHANGED AUTOSTART TASK] $taskName not set"
+    }
+    if ($null -ne $legacyRun) {
+      Write-Host "[REMOVE LEGACY RUN] $runKeyPath\$runValueName"
+      if (-not $DryRun) {
+        Remove-ItemProperty -Path $runKeyPath -Name $runValueName -ErrorAction SilentlyContinue
+      }
+    }
+  } elseif (-not (Test-Path $vbsPath)) {
+    Write-Host "[WARN] Missing hidden launcher: $vbsPath" -ForegroundColor Yellow
+  } else {
+    Write-Host "[AUTOSTART TASK] $taskName (AtLogOn) -> $wscriptExe $wscriptArgs"
+    if (-not $DryRun) {
+      if ($null -ne $legacyRun) {
+        Remove-ItemProperty -Path $runKeyPath -Name $runValueName -ErrorAction SilentlyContinue
+      }
+      $act = New-ScheduledTaskAction -Execute $wscriptExe -Argument $wscriptArgs -WorkingDirectory $rootDir
+      $trig = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+      $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+      Register-ScheduledTask -TaskName $taskName -Action $act -Trigger $trig -Settings $set -Force | Out-Null
+    }
+  }
+}
+
 if ($DryRun) {
-  Write-Host "`nDry-run mode: no shortcuts were modified." -ForegroundColor Cyan
+  Write-Host "`nDry-run mode: no shortcuts or startup entries were modified." -ForegroundColor Cyan
 } elseif (-not $Remove) {
-  Write-Host "`nDone. Quit T3 Code completely when your running tasks finish, reopen from the shortcut, then run start-windows.cmd." -ForegroundColor Green
+  Write-Host "`nDone. Shortcuts and Windows login auto-start are configured." -ForegroundColor Green
 }

@@ -1,11 +1,24 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { antigravityProfileHash, resolveT3UserDataDir } from './paths.mjs';
+import { pathToFileURL } from 'node:url';
+import { antigravityProfileHash, emailHashOf, resolveT3StateDbPath, resolveT3UserDataDir } from './paths.mjs';
+import { resolveT3SqliteTables } from './t3_adapter.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIVE_STEP_STATUSES = new Set([1, 2, 8, 9, 11]);
+const TURN_TOKEN_KEYS = ['read', 'cachedRead', 'uncachedRead', 'write', 'thinking'];
+const MIN_USAGE_EPOCH_S = 1577836800; // 2020-01-01T00:00:00Z
 const dbCache = new Map();
+const accountsCache = new Map();
+const exhaustionCache = new Map();
+
+export function classifyModelPool(modelText = '') {
+  const text = String(modelText || '').toLowerCase();
+  if (/claude|opus|sonnet|haiku/.test(text)) return 'Claude';
+  if (/gpt|codex|o1|o3|o4/.test(text)) return 'Codex';
+  return 'Gemini';
+}
 
 function readVarint(buf, offset) {
   let val = 0n;
@@ -70,6 +83,28 @@ function epochMsFromPb(buf) {
   return f.has(1) ? (f.get(1)[0] || 0) * 1000 + (f.get(2)?.[0] || 0) / 1e6 : 0;
 }
 
+function epochMsNullable(buf) {
+  if (!buf || !buf.length) return null;
+  const f = parsePbMap(buf);
+  return f.has(1) ? (f.get(1)[0] || 0) * 1000 + (f.get(2)?.[0] || 0) / 1e6 : null;
+}
+
+const validEpoch = value => (Number.isFinite(value) && value > 0 ? value : null);
+const isValidEpochSec = value => Number.isSafeInteger(value) && value >= MIN_USAGE_EPOCH_S && value < 4e9;
+
+function recordedTokenUsage(fields, confirmedZero = false) {
+  const reported = confirmedZero || [2, 3, 5, 9, 10].some(key => fields.has(key));
+  const value = key => fields.get(key)?.[0] || 0;
+  const splitMatches = value(3) === value(9) + value(10);
+  return {
+    read: reported ? value(2) + value(5) : null,
+    cachedRead: reported ? value(5) : null,
+    uncachedRead: reported ? value(2) : null,
+    write: reported && splitMatches ? value(10) : null,
+    thinking: reported && splitMatches ? value(9) : null,
+  };
+}
+
 export function summarizeGeneration(raw = null) {
   const num = v => (v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null);
   const ttft = num(raw?.ttft);
@@ -91,7 +126,7 @@ export function summarizeGeneration(raw = null) {
   };
 }
 
-export function parseGenRow(idx, data) {
+export function parseGenRow(idx, data, includeTurnMetrics = true) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || []);
   const top = parsePbMap(buf);
   if (!top.has(1)) return null;
@@ -122,6 +157,26 @@ export function parseGenRow(idx, data) {
   const retryError = lastRetry ? parsePbMap(lastRetry).get(3)?.[0] : null;
   const hasRetryError = Boolean(Buffer.isBuffer(retryError) && retryError.toString('utf8').trim());
   const hasOutput = m1.has(4) && (usage.has(3) || (ttft !== null && streaming !== null));
+
+  let attempts = [];
+  let missingAttempts = 0;
+  let pendingAttempt = false;
+  if (includeTurnMetrics) {
+    const retries = m1.get(17) || [];
+    const count = m1.get(14)?.[0];
+    const retryCount = Number.isInteger(count) && count >= 0 && count <= 0x7fffffff ? count : 0;
+    const hasAttempt = retries.length > 0 || hasOutput || ttft !== null || streaming !== null || top.has(5) || retryCount > 0;
+    attempts = retries.map((value, index) => {
+      const info = parsePbMap(value);
+      const counters = parsePbMap(info.get(2)?.[0] || Buffer.alloc(0));
+      const finalSuccess = index === retries.length - 1 && !info.get(3)?.[0]?.length && hasOutput;
+      const reported = [2, 3, 5, 9, 10].some(key => counters.has(key));
+      return { usage: recordedTokenUsage(finalSuccess && !reported ? usage : counters, finalSuccess) };
+    });
+    if (hasAttempt && attempts.length === 0) attempts.push({ usage: recordedTokenUsage(usage, hasOutput) });
+    if (hasAttempt) missingAttempts = Math.max(0, retryCount + 1 - attempts.length);
+    pendingAttempt = !hasAttempt && stepIndices.length > 0;
+  }
 
   let maxContextTokens = 0;
   if (m1.has(9)) {
@@ -156,6 +211,9 @@ export function parseGenRow(idx, data) {
     lastStepIndex,
     stepIndices,
     hasRetryError,
+    attempts,
+    missingAttempts,
+    pendingAttempt,
     modelDisplayName: Buffer.isBuffer(m1.get(21)?.[0]) ? m1.get(21)[0].toString('utf8').trim() : '',
     generation: {
       requestIndex: idx,
@@ -165,6 +223,115 @@ export function parseGenRow(idx, data) {
       reply: hasOutput ? outTokens : null,
       thinking: hasOutput ? thinkTokens : null,
     },
+  };
+}
+
+function summarizeAttempts(attributable, ambiguous) {
+  const attempts = attributable.flatMap(request => request.attempts || []);
+  const missing = attributable.reduce((sum, request) => sum + (request.missingAttempts || 0), 0);
+  const pending = attributable.some(request => request.pendingAttempt);
+  const knownTotals = Object.fromEntries(
+    TURN_TOKEN_KEYS.map(key => [key, attempts.reduce((sum, attempt) => sum + (attempt.usage[key] ?? 0), 0)])
+  );
+  const totals = Object.fromEntries(
+    TURN_TOKEN_KEYS.map(key => [
+      key,
+      ambiguous || pending || missing || attempts.some(attempt => attempt.usage[key] === null) ? null : knownTotals[key],
+    ])
+  );
+  return {
+    requestCount: ambiguous || pending ? null : attempts.length + missing,
+    knownRequestCount: attempts.length + missing,
+    missingUsageRequests: missing + attempts.filter(attempt => TURN_TOKEN_KEYS.some(key => attempt.usage[key] === null)).length,
+    pending,
+    associationIncomplete: ambiguous,
+    knownTotals,
+    ...totals,
+  };
+}
+
+function summarizeTurnMetrics(requests, steps, userStepIndex, executors = []) {
+  const user = steps.find(step => step.idx === userStepIndex && step.step_type === 14);
+  if (!user) return null;
+  const scope = steps.filter(step => step.idx >= userStepIndex);
+  const attributable = requests.filter(request => request.lastStepIndex >= userStepIndex);
+  const ambiguous = requests.some(request => request.lastStepIndex < 0 && request.stepIndices?.some(idx => idx > userStepIndex));
+  let state = 'unknown';
+  let endedAtMs = null;
+  const active = scope.some(step => step.step_type !== 14 && ACTIVE_STEP_STATUSES.has(step.status));
+  const executor = executors.filter(item => item.lastStepIndex >= userStepIndex).at(-1);
+  const finalStep = executor && scope.find(step => step.idx === executor.lastStepIndex);
+  const laterExecution = executor && scope.some(step => step.idx > executor.lastStepIndex && ![14, 101, 17].includes(step.step_type));
+  const executionMatches = finalStep && (!executor.executionId || !finalStep.executionId || executor.executionId === finalStep.executionId);
+  if (user.status === 11) state = 'queued';
+  else if (active) state = 'running';
+  else if (executor && executionMatches && !laterExecution && ![0, 7, 12].includes(executor.reason)) {
+    state = executor.reason === 1 ? 'failed' : [2, 3, 6, 11].includes(executor.reason) ? 'interrupted' : 'completed';
+    if (executor.reason === 2) {
+      const lastCompleted = validEpoch(finalStep.recordedCompletedAtMs) || validEpoch(finalStep.terminalAtMs);
+      const cancellations = scope
+        .filter(step => [6, 12].includes(step.status) && (!executor.executionId || !step.executionId || step.executionId === executor.executionId))
+        .map(step => validEpoch(step.terminalAtMs) || validEpoch(step.recordedCompletedAtMs))
+        .filter(value => value && (!lastCompleted || value >= lastCompleted));
+      endedAtMs = cancellations.length ? Math.max(...cancellations) : null;
+    } else {
+      const errorStep = executor.reason === 1 && scope.findLast(step => step.step_type === 17 && step.idx >= executor.lastStepIndex);
+      const end = errorStep || finalStep;
+      endedAtMs = validEpoch(end?.recordedCompletedAtMs) || validEpoch(end?.terminalAtMs);
+    }
+  } else if ([6, 12].includes(user.status) && scope.every(step => step.step_type === 14)) {
+    state = 'interrupted';
+    endedAtMs = validEpoch(user.terminalAtMs);
+  }
+  const startedAtMs = validEpoch(user.createdAtMs);
+  if (startedAtMs && endedAtMs && endedAtMs < startedAtMs) endedAtMs = null;
+  return {
+    userStepIndex,
+    state,
+    startedAtMs,
+    endedAtMs,
+    duration: startedAtMs && endedAtMs ? (endedAtMs - startedAtMs) / 1000 : null,
+    ...summarizeAttempts(attributable, ambiguous),
+  };
+}
+
+function summarizeSubagentExecution(steps, executors) {
+  if (!steps.length) return null;
+  const first = steps[0];
+  const lastWork = steps.findLast(step => ![17, 23, 101].includes(step.step_type));
+  const executor = executors.at(-1);
+  const finalStep = executor && steps.find(step => step.idx === executor.lastStepIndex);
+  const confirmed = finalStep && (!lastWork || lastWork.idx <= finalStep.idx) && ![0, 7, 12].includes(executor.reason);
+  const cancelTime = step => validEpoch(step.terminalAtMs) || validEpoch(step.recordedCompletedAtMs);
+  const doneTime = step => validEpoch(step.recordedCompletedAtMs) || validEpoch(step.terminalAtMs);
+  let state = 'unknown';
+  let endedAtMs = null;
+  if (confirmed) {
+    state = executor.reason === 1 ? 'failed' : [2, 3, 6, 11].includes(executor.reason) ? 'interrupted' : 'completed';
+    if (state === 'interrupted') {
+      const lastDoneAt = [6, 12].includes(finalStep.status) ? null : doneTime(finalStep);
+      for (const step of steps) {
+        const time = [6, 12].includes(step.status) && step.idx >= finalStep.idx ? cancelTime(step) : null;
+        if (time && (!lastDoneAt || time >= lastDoneAt)) endedAtMs = Math.max(endedAtMs || 0, time);
+      }
+    } else {
+      const end = state === 'failed' && steps.findLast(step => step.step_type === 17 && step.idx >= finalStep.idx);
+      endedAtMs = doneTime(end || finalStep);
+    }
+  } else if (lastWork && [6, 12].includes(lastWork.status)) {
+    state = 'interrupted';
+    endedAtMs = cancelTime(lastWork);
+  } else if (steps.some(step => ACTIVE_STEP_STATUSES.has(step.status))) {
+    state = first.status === 11 ? 'queued' : 'running';
+  }
+  const startedAtMs = validEpoch(first.createdAtMs);
+  if (startedAtMs && endedAtMs && endedAtMs < startedAtMs) endedAtMs = null;
+  return {
+    executionId: first.executionId,
+    state,
+    startedAtMs,
+    endedAtMs,
+    duration: startedAtMs && endedAtMs ? (endedAtMs - startedAtMs) / 1000 : null,
   };
 }
 
@@ -185,26 +352,63 @@ export function readAntigravityConversationDb(dbPath) {
   let rawRows = [];
   let cpRows = [];
   let userStepIndex = null;
+  let metricsUserStepIndex = null;
   let steps = [];
+  let executors = [];
   let lastStepEpochMs = 0;
+  let subagent = false;
 
   try {
     db.exec('PRAGMA busy_timeout = 150');
     const tables = new Set(
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)
     );
+    if (tables.has('trajectory_metadata_blob')) {
+      const blob = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id='main'").get()?.data;
+      const meta = parsePbMap(Buffer.from(blob || []));
+      subagent = Boolean(meta.get(5)?.[0]?.length && meta.get(8)?.[0]?.length);
+    }
     if (tables.has('gen_metadata')) {
       rawRows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
     }
     if (tables.has('steps')) {
       cpRows = db.prepare('SELECT idx FROM steps WHERE step_type = 23 ORDER BY idx DESC').all();
       userStepIndex = db.prepare('SELECT idx FROM steps WHERE step_type = 14 AND status != 11 ORDER BY idx DESC LIMIT 1').get()?.idx ?? null;
-      const tailFrom = userStepIndex ?? 0;
-      steps = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx >= ? ORDER BY idx ASC').all(tailFrom).map(row => {
-        const sm = parsePbMap(Buffer.from(row.metadata || []));
-        const completedAtMs = epochMsFromPb(sm.get(7)?.[0]) || epochMsFromPb(sm.get(8)?.[0]);
-        return { idx: row.idx, step_type: row.step_type, status: row.status, completedAtMs };
-      });
+      metricsUserStepIndex = db.prepare('SELECT idx FROM steps WHERE step_type = 14 ORDER BY idx DESC LIMIT 1').get()?.idx ?? null;
+      const tailFrom = subagent ? 0 : (userStepIndex ?? metricsUserStepIndex);
+      if (tailFrom !== null) {
+        steps = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx >= ? ORDER BY idx ASC').all(tailFrom).map(row => {
+          const sm = parsePbMap(Buffer.from(row.metadata || []));
+          const transitions = (parsePbMap(sm.get(26)?.[0] || Buffer.alloc(0)).get(1) || []).map(v => parsePbMap(v));
+          const generating = transitions.filter(it => it.get(1)?.[0] === 8).map(it => epochMsNullable(it.get(2)?.[0])).filter(v => v !== null);
+          const terminal = transitions.filter(it => [3, 6, 7, 12].includes(it.get(1)?.[0])).map(it => epochMsNullable(it.get(2)?.[0])).filter(v => v !== null);
+          const completedAtMs = epochMsFromPb(sm.get(7)?.[0]) || epochMsFromPb(sm.get(8)?.[0]);
+          const recordedCompletedAtMs = epochMsNullable(sm.get(8)?.[0]);
+          const createdAtMs = epochMsNullable(sm.get(1)?.[0]);
+          const terminalAtMs = terminal.length ? Math.max(...terminal) : null;
+          return {
+            idx: row.idx,
+            step_type: row.step_type,
+            status: row.status,
+            completedAtMs,
+            recordedCompletedAtMs,
+            createdAtMs,
+            generatingAtMs: generating.length ? Math.min(...generating) : null,
+            terminalAtMs,
+            executionId: sm.get(12)?.[0]?.toString('utf8') || '',
+          };
+        });
+      }
+      if (tables.has('executor_metadata')) {
+        executors = db.prepare('SELECT data FROM executor_metadata ORDER BY idx').all().map(row => {
+          const fields = parsePbMap(Buffer.from(row.data || []));
+          return {
+            reason: fields.get(1)?.[0] || 0,
+            lastStepIndex: fields.size ? (fields.get(3)?.[0] ?? 0) : -1,
+            executionId: fields.get(9)?.[0]?.toString('utf8') || '',
+          };
+        });
+      }
       const lastRow = db.prepare('SELECT metadata FROM steps ORDER BY idx DESC LIMIT 1').get();
       if (lastRow?.metadata) {
         const sm = parsePbMap(Buffer.from(lastRow.metadata));
@@ -231,7 +435,7 @@ export function readAntigravityConversationDb(dbPath) {
   let latestGeneration = null;
 
   for (const row of rawRows) {
-    const parsed = parseGenRow(row.idx, row.data);
+    const parsed = parseGenRow(row.idx, row.data, true);
     if (!parsed) continue;
     parsedRequests.push(parsed);
     latestGeneration = parsed.generation;
@@ -264,6 +468,11 @@ export function readAntigravityConversationDb(dbPath) {
     modelDisplayName: '',
   };
   if (turns.length === 0 || latest.contextTokens === 0) lastStepEpochMs = 0;
+  const latestCpIdx = cpRows[0]?.idx ?? -1;
+  const latestTurnMaxStep = turns.length > 0
+    ? Math.max(latest.lastStepIndex ?? -1, ...(latest.stepIndices || [-1]))
+    : -1;
+  const compactedAwaitingNextTurn = turns.length > 0 && latestCpIdx > latestTurnMaxStep;
 
   let rawOut = 0;
   let rawThink = 0;
@@ -282,6 +491,7 @@ export function readAntigravityConversationDb(dbPath) {
 
   const stepMap = new Map(steps.map(s => [s.idx, s]));
   let completedGen = null;
+  let speedCompletedAtMs = 0;
   for (const req of parsedRequests) {
     if (userStepIndex !== null && req.lastStepIndex >= 0 && req.lastStepIndex < userStepIndex) continue;
     if (req.hasRetryError) continue;
@@ -290,14 +500,47 @@ export function readAntigravityConversationDb(dbPath) {
     );
     if (!donePlanner) continue;
     const summary = summarizeGeneration(req.generation);
-    if (summary.tps !== null) completedGen = summary;
+    if (summary.tps !== null) {
+      completedGen = summary;
+      speedCompletedAtMs = donePlanner.recordedCompletedAtMs || donePlanner.terminalAtMs || donePlanner.completedAtMs || 0;
+    }
   }
 
   const fallbackGen = summarizeGeneration(latestGeneration);
-  const generation = completedGen || (fallbackGen.tps !== null ? fallbackGen : fallbackGen);
+  const generation = completedGen || fallbackGen;
   const hasActiveStep = userStepIndex !== null && steps.some(
     s => s.idx > userStepIndex && s.step_type !== 14 && ACTIVE_STEP_STATUSES.has(s.status)
   );
+
+  let turnMetrics = null;
+  if (subagent) {
+    const latestStep = steps.findLast(step => ![17, 23].includes(step.step_type));
+    const executionId = latestStep?.executionId;
+    const subSteps = executionId ? steps.filter(step => step.executionId === executionId) : [];
+    const executionByStep = new Map(steps.map(step => [step.idx, step.executionId]));
+    const childExecutors = executors.filter(item => item.executionId === executionId);
+    const execution = summarizeSubagentExecution(subSteps, childExecutors);
+    if (execution) {
+      let associationIncomplete = false;
+      const executionRequests = parsedRequests.filter(request => {
+        const fromCurrentInput = executionByStep.get(request.lastStepIndex) === executionId;
+        if (!request.stepIndices.length) return fromCurrentInput;
+        const linked = request.stepIndices.map(idx => executionByStep.get(idx));
+        if (linked.every(id => id === executionId)) return true;
+        if (
+          linked.includes(executionId) ||
+          (linked.includes(undefined) && fromCurrentInput) ||
+          (linked.every(id => !id) && request.stepIndices.some(idx => idx >= subSteps[0].idx))
+        ) {
+          associationIncomplete = true;
+        }
+        return false;
+      });
+      turnMetrics = { ...execution, ...summarizeAttempts(executionRequests, associationIncomplete) };
+    }
+  } else if (metricsUserStepIndex !== null) {
+    turnMetrics = summarizeTurnMetrics(parsedRequests, steps, metricsUserStepIndex, executors);
+  }
 
   const result = {
     modelDisplayName: parsedRequests.at(-1)?.modelDisplayName || '',
@@ -311,7 +554,10 @@ export function readAntigravityConversationDb(dbPath) {
     totalOutputTokens,
     totalThinkingTokens,
     generation,
+    speedCompletedAtMs,
+    turnMetrics,
     hasActiveStep,
+    compactedAwaitingNextTurn,
   };
 
   dbCache.set(dbPath, { sig, result });
@@ -320,6 +566,123 @@ export function readAntigravityConversationDb(dbPath) {
     dbCache.delete(firstKey);
   }
   return result;
+}
+
+export function parseUsageRow(data, stepMetadata) {
+  const bytes = value => (value instanceof Uint8Array ? Buffer.from(value.buffer, value.byteOffset, value.byteLength) : Buffer.alloc(0));
+  const top = parsePbMap(bytes(data));
+  const chat = parsePbMap(bytes(top.get(1)?.[0]));
+  const usage = parsePbMap(bytes(chat.get(4)?.[0]));
+  const count = field => (Number.isSafeInteger(usage.get(field)?.[0]) ? usage.get(field)[0] : 0);
+  const text = field => bytes(usage.get(field)?.[0]).toString('utf8');
+  const tokens = { uncached: count(2), cacheRead: count(5), cacheWrite: count(4), output: count(3) };
+  if (!Object.values(tokens).some(Boolean)) return null;
+
+  const seconds = stamp => parsePbMap(bytes(stamp)).get(1)?.[0];
+  let startedAt = seconds(parsePbMap(bytes(chat.get(9)?.[0])).get(4)?.[0]);
+  if (!isValidEpochSec(startedAt)) {
+    startedAt = null;
+    for (const entry of top.get(2) || []) {
+      if (typeof entry === 'number') {
+        const candidate = seconds(parsePbMap(bytes(stepMetadata(entry))).get(1)?.[0]);
+        if (isValidEpochSec(candidate)) { startedAt = candidate; break; }
+      } else if (entry?.length) {
+        let offset = 0;
+        while (offset < entry.length) {
+          let stepIndex;
+          try {
+            [stepIndex, offset] = readVarint(entry, offset);
+          } catch { break; }
+          const candidate = seconds(parsePbMap(bytes(stepMetadata(stepIndex))).get(1)?.[0]);
+          if (isValidEpochSec(candidate)) { startedAt = candidate; break; }
+        }
+        if (startedAt !== null) break;
+      }
+    }
+  }
+
+  const responseId = text(11);
+  const messageId = text(7);
+  const name = field => bytes(chat.get(field)?.[0]).toString('utf8').trim().slice(0, 80);
+  return {
+    at: isValidEpochSec(startedAt) ? startedAt * 1000 : null,
+    id: responseId ? `r${count(6)}:${responseId}` : messageId ? `m${count(6)}:${messageId}` : '',
+    model: name(21) || name(19),
+    ...tokens,
+  };
+}
+
+export function readConversationUsage(dbPath, { immutable = true } = {}) {
+  const hasActiveWal = (statSync(dbPath + '-wal', { throwIfNoEntry: false })?.size || 0) > 0;
+  const useImmutable = immutable && !hasActiveWal;
+  let location = dbPath;
+  if (useImmutable) {
+    location = pathToFileURL(dbPath);
+    location.searchParams.set('immutable', '1');
+  }
+  const db = new DatabaseSync(location, { readOnly: true, timeout: 150 });
+  try {
+    if (!useImmutable) db.exec('PRAGMA busy_timeout = 150');
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_metadata'").get()) return [];
+    const hasSteps = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='steps'").get());
+    let stepStmt = null;
+    const stepMetadata = hasSteps
+      ? index => (stepStmt ??= db.prepare('SELECT metadata FROM steps WHERE idx = ?')).get(index)?.metadata
+      : () => undefined;
+    return db.prepare('SELECT data FROM gen_metadata ORDER BY idx ASC').all()
+      .map(row => parseUsageRow(row.data, stepMetadata))
+      .filter(Boolean);
+  } finally {
+    db.close();
+  }
+}
+
+export function readT3FallbackUsage(userDataDir = resolveT3UserDataDir()) {
+  const stateDbPath = resolveT3StateDbPath(userDataDir);
+  if (!existsSync(stateDbPath)) return [];
+  const db = new DatabaseSync(stateDbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 150');
+    const schema = resolveT3SqliteTables(db);
+    if (!schema.present.has(schema.tables.providerTurns) || !schema.present.has(schema.tables.runs)) {
+      return [];
+    }
+    const rows = db.prepare(`
+      SELECT pt.*, r.provider, r.provider_instance_id, r.payload_json AS run_payload_json
+      FROM "${schema.tables.providerTurns}" pt
+      LEFT JOIN "${schema.tables.runs}" r ON r.run_id = pt.run_id
+      ORDER BY pt.rowid ASC
+    `).all();
+
+    const out = [];
+    for (const row of rows) {
+      const provider = String(row.provider || row.provider_instance_id || '').toLowerCase();
+      if (provider.startsWith('antigravity')) continue;
+      const p = tryJson(row.payload_json);
+      const tu = p?.tokenUsage || tryJson(row.token_usage_json);
+      const used = Number(tu?.usedTokens ?? row.used_tokens ?? 0);
+      if (!Number.isFinite(used) || used <= 0) continue;
+      const runPayload = tryJson(row.run_payload_json);
+      const model = String(runPayload?.modelSelection?.model || p?.model || provider || 'External').trim();
+      const atMs = Date.parse(tu?.updatedAt || row.updated_at || '');
+      const turnId = String(row.provider_turn_id || row.turn_id || row.run_id || '');
+      out.push({
+        at: Number.isFinite(atMs) && atMs > 0 ? atMs : null,
+        id: turnId ? `t3:${turnId}` : '',
+        model,
+        uncached: Math.round(used),
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        source: stateDbPath,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
 }
 
 function tryJson(text) {
@@ -333,32 +696,34 @@ function tryJson(text) {
 
 export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDir()) {
   if (!threadId || typeof threadId !== 'string') return null;
-  const stateDbPath = join(userDataDir, 'statev2.sqlite');
+  const stateDbPath = resolveT3StateDbPath(userDataDir);
   if (!existsSync(stateDbPath)) return null;
 
   const db = new DatabaseSync(stateDbPath, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 150');
+    const schema = resolveT3SqliteTables(db);
+    const { tables } = schema;
     const threadRow = db.prepare(
-      'SELECT thread_id, default_provider, provider_instance_id, active_provider_thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ? LIMIT 1'
+      `SELECT thread_id, default_provider, provider_instance_id, active_provider_thread_id FROM "${tables.threads}" WHERE thread_id = ? LIMIT 1`
     ).get(threadId);
 
     const runRow = db.prepare(
-      'SELECT run_id, provider, provider_instance_id, provider_thread_id, status, payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1'
+      `SELECT run_id, provider, provider_instance_id, provider_thread_id, status, payload_json FROM "${tables.runs}" WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1`
     ).get(threadId);
 
     const attemptRow = db.prepare(
-      'SELECT provider_instance_id, provider_thread_id, payload_json FROM orchestration_v2_projection_run_attempts WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1'
+      `SELECT provider_instance_id, provider_thread_id, payload_json FROM "${tables.runAttempts}" WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`
     ).get(threadId);
 
     const providerThreadRows = db.prepare(
-      'SELECT provider_thread_id, provider_instance_id, driver, status FROM orchestration_v2_projection_provider_threads WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 5'
+      `SELECT provider_thread_id, provider_instance_id, driver, status FROM "${tables.providerThreads}" WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 5`
     ).all(threadId);
 
     let turnTokenUsage = null;
     try {
       const turnRows = db.prepare(
-        'SELECT * FROM orchestration_v2_projection_provider_turns WHERE thread_id = ? ORDER BY rowid DESC LIMIT 5'
+        `SELECT * FROM "${tables.providerTurns}" WHERE thread_id = ? ORDER BY rowid DESC LIMIT 5`
       ).all(threadId);
       for (const row of turnRows) {
         const p = tryJson(row.payload_json);
@@ -371,6 +736,37 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
             maxTokens: Number.isFinite(Number(max)) && Number(max) > 0 ? Number(max) : 0,
             updatedAtMs: Date.parse(tu?.updatedAt || row.updated_at || '') || 0,
           };
+          break;
+        }
+      }
+    } catch {
+      // Optional table columns may differ across T3 Code versions.
+    }
+
+    let compactionRunning = false;
+    let compactedAwaitingNextTurn = false;
+    try {
+      const convItems = db.prepare(`
+        SELECT type, status
+        FROM "${tables.turnItems}"
+        WHERE thread_id = ?
+          AND type NOT IN ('command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool')
+        ORDER BY ordinal DESC
+        LIMIT 12
+      `).all(threadId);
+      for (const item of convItems) {
+        if (item.type === 'compaction' && (item.status === 'running' || item.status === 'pending')) {
+          compactionRunning = true;
+          break;
+        }
+      }
+      for (const item of convItems) {
+        if (item.type === 'compaction' && item.status === 'completed') {
+          compactedAwaitingNextTurn = true;
+          break;
+        }
+        if (item.type === 'assistant_message') {
+          compactedAwaitingNextTurn = false;
           break;
         }
       }
@@ -421,6 +817,8 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
       isRunning: runRow?.status === 'running',
       nativeThreadId,
       turnTokenUsage,
+      compactionRunning,
+      compactedAwaitingNextTurn,
     };
   } finally {
     db.close();
@@ -443,13 +841,184 @@ export function findAntigravityDbPath(userDataDir, providerInstanceId, nativeThr
   return null;
 }
 
-export function inspectThread(threadId, userDataDir = resolveT3UserDataDir()) {
+export function readAntigravityAccounts(userDataDir = resolveT3UserDataDir()) {
+  const settingsPath = join(userDataDir, 'settings.json');
+  const settingsSig = fileSignature(settingsPath);
+  const cached = accountsCache.get(userDataDir);
+
+  let rawSettings = null;
+  const instanceMap = new Map();
+  if (settingsSig) {
+    if (cached && cached.settingsSig === settingsSig) {
+      let sigOk = true;
+      for (const [id, tokenSig] of cached.tokenSigs) {
+        const tokenPath = join(userDataDir, 'providers', 'antigravity', antigravityProfileHash(id), 'antigravity-acp', 'antigravity-oauth-token');
+        if (fileSignature(tokenPath) !== tokenSig) { sigOk = false; break; }
+      }
+      if (sigOk) return cached.accounts;
+    }
+    try {
+      rawSettings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    } catch {
+      rawSettings = null;
+    }
+  }
+
+  const provInstances = rawSettings?.providerInstances && typeof rawSettings.providerInstances === 'object'
+    ? rawSettings.providerInstances
+    : {};
+  for (const [id, cfg] of Object.entries(provInstances)) {
+    if (cfg?.driver === 'antigravity' || id === 'antigravity' || id.startsWith('antigravity_')) {
+      instanceMap.set(id, {
+        instanceId: id,
+        displayName: String(cfg?.displayName || id).trim(),
+        enabled: cfg?.enabled !== false,
+      });
+    }
+  }
+
+  const defaultDir = join(userDataDir, 'providers', 'antigravity', antigravityProfileHash('antigravity'));
+  if (!instanceMap.has('antigravity') && existsSync(defaultDir)) {
+    instanceMap.set('antigravity', {
+      instanceId: 'antigravity',
+      displayName: 'antigravity',
+      enabled: true,
+    });
+  }
+
+  const tokenSigs = new Map();
+  const accounts = new Map();
+  for (const [id, meta] of instanceMap) {
+    const tokenPath = join(userDataDir, 'providers', 'antigravity', antigravityProfileHash(id), 'antigravity-acp', 'antigravity-oauth-token');
+    const tokenSig = fileSignature(tokenPath);
+    tokenSigs.set(id, tokenSig);
+    let emailHash = '';
+    if (tokenSig) {
+      try {
+        const obj = JSON.parse(readFileSync(tokenPath, 'utf8'));
+        emailHash = emailHashOf(obj?.id_token_email);
+      } catch {
+        emailHash = '';
+      }
+    }
+    accounts.set(id, { ...meta, emailHash });
+  }
+
+  accountsCache.set(userDataDir, { settingsSig, tokenSigs, accounts });
+  return accounts;
+}
+
+function parseRelativeResetTime(message, detectedAtMs) {
+  if (!message || !(detectedAtMs > 0)) return '';
+  const m = /Resets?\s+in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/i.exec(message);
+  if (!m || (!m[1] && !m[2] && !m[3] && !m[4])) return '';
+  const addMs = (
+    Number(m[1] || 0) * 86400 +
+    Number(m[2] || 0) * 3600 +
+    Number(m[3] || 0) * 60 +
+    Number(m[4] || 0)
+  ) * 1000;
+  return addMs > 0 ? new Date(detectedAtMs + addMs).toISOString() : '';
+}
+
+export function readUsageLimitExhaustions(userDataDir = resolveT3UserDataDir(), now = Date.now()) {
+  const stateDbPath = resolveT3StateDbPath(userDataDir);
+  const sig = fileSignature(stateDbPath);
+  if (!sig) return [];
+
+  let cached = exhaustionCache.get(stateDbPath);
+  if (!cached || cached.sig !== sig) {
+    const dedup = new Map();
+    const db = new DatabaseSync(stateDbPath, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 150');
+      const { tables } = resolveT3SqliteTables(db);
+      const rows = db.prepare(`
+        SELECT ti.updated_at, ti.payload_json,
+               r.provider_instance_id, r.payload_json AS run_payload_json
+        FROM "${tables.turnItems}" ti
+        LEFT JOIN "${tables.runs}" r ON r.run_id = ti.run_id
+        WHERE ti.type = 'error'
+        ORDER BY ti.rowid DESC
+        LIMIT 50
+      `).all();
+      for (const row of rows) {
+        const p = tryJson(row.payload_json);
+        const failure = p?.failure;
+        if (!failure || typeof failure !== 'object') continue;
+        const msg = String(failure.message || '');
+        const code = String(failure.code || '');
+        const isQuota = failure.class === 'usage_limit' ||
+          /quota\s*(?:reached|exceeded|exhausted)|RESOURCE_EXHAUSTED/i.test(`${code} ${msg}`);
+        if (!isQuota) continue;
+
+        const runPayload = tryJson(row.run_payload_json);
+        const instanceId = String(row.provider_instance_id || runPayload?.providerInstanceId || '').trim();
+        if (!instanceId) continue;
+
+        const model = String(runPayload?.modelSelection?.model || '');
+        const pool = classifyModelPool(model);
+        const detectedAtMs = Date.parse(p?.completedAt || p?.updatedAt || row.updated_at || '') || 0;
+
+        let resetTime = '';
+        if (typeof failure.resetAt === 'string') {
+          const parsedMs = Date.parse(failure.resetAt);
+          if (Number.isFinite(parsedMs)) resetTime = new Date(parsedMs).toISOString();
+        }
+        if (!resetTime) resetTime = parseRelativeResetTime(msg, detectedAtMs);
+        const resetMs = Date.parse(resetTime);
+        if (!Number.isFinite(resetMs)) continue;
+
+        const window = (/week|7\s*d/i.test(msg) || (detectedAtMs > 0 && resetMs - detectedAtMs > 24 * 3600_000))
+          ? 'weekly'
+          : '5h';
+
+        const key = `${instanceId}:${pool}:${window}`;
+        const prev = dedup.get(key);
+        if (!prev || detectedAtMs > prev.detectedAtMs) {
+          dedup.set(key, { instanceId, pool, window, resetTime, detectedAtMs });
+        }
+      }
+    } catch {
+      // Optional table columns may differ across T3 Code versions.
+    } finally {
+      db.close();
+    }
+    cached = { sig, records: [...dedup.values()] };
+    exhaustionCache.set(stateDbPath, cached);
+  }
+
+  const accounts = readAntigravityAccounts(userDataDir);
+  return cached.records
+    .filter(r => Date.parse(r.resetTime) > now)
+    .map(r => ({
+      ...r,
+      displayName: accounts.get(r.instanceId)?.displayName || r.instanceId,
+    }));
+}
+
+export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), selectedModel = null) {
+  const accounts = readAntigravityAccounts(userDataDir);
+  const exhaustions = readUsageLimitExhaustions(userDataDir);
+  const mapping = threadId ? resolveThreadMapping(threadId, userDataDir) : null;
+
+  const activeInstanceId = selectedModel?.instanceId || mapping?.providerInstanceId || '';
+  const activeDriver = selectedModel?.driver || mapping?.driver || (activeInstanceId.startsWith('antigravity') ? 'antigravity' : '');
+  const activeAccount = activeInstanceId
+    ? (accounts.get(activeInstanceId) || {
+        instanceId: activeInstanceId,
+        displayName: selectedModel?.displayName || activeInstanceId,
+        enabled: true,
+        emailHash: '',
+      })
+    : null;
+
   const empty = {
     threadId: threadId || '',
-    providerInstanceId: '',
-    driver: '',
-    model: '',
-    isRunning: false,
+    providerInstanceId: activeInstanceId,
+    driver: activeDriver,
+    model: selectedModel?.model || mapping?.model || '',
+    isRunning: Boolean(mapping?.isRunning),
     cachedIn: 0,
     uncachedIn: 0,
     contextTokens: 0,
@@ -460,13 +1029,17 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir()) {
     totalOutputTokens: 0,
     totalThinkingTokens: 0,
     generation: summarizeGeneration(),
+    speedCompletedAtMs: 0,
+    turnMetrics: null,
     hasActiveStep: false,
+    compactionRunning: Boolean(mapping?.compactionRunning),
+    compactedAwaitingNextTurn: Boolean(mapping?.compactedAwaitingNextTurn),
+    activeAccount,
+    antigravityInstanceCount: accounts.size,
+    exhaustions,
     source: 'empty',
   };
-  if (!threadId) return empty;
-
-  const mapping = resolveThreadMapping(threadId, userDataDir);
-  if (!mapping) return empty;
+  if (!threadId || !mapping) return empty;
 
   const dbPath = findAntigravityDbPath(userDataDir, mapping.providerInstanceId, mapping.nativeThreadId);
   if (dbPath) {
@@ -475,11 +1048,13 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir()) {
       return {
         ...empty,
         threadId,
-        providerInstanceId: mapping.providerInstanceId,
-        driver: mapping.driver || 'antigravity',
-        model: mapping.model || snap.modelDisplayName,
-        isRunning: mapping.isRunning || snap.hasActiveStep,
+        providerInstanceId: activeInstanceId || mapping.providerInstanceId,
+        driver: activeDriver || 'antigravity',
+        model: selectedModel?.model || mapping.model || snap.modelDisplayName,
         ...snap,
+        isRunning: Boolean(mapping.isRunning || snap.hasActiveStep || mapping.compactionRunning),
+        compactionRunning: Boolean(mapping.compactionRunning),
+        compactedAwaitingNextTurn: Boolean(mapping.compactedAwaitingNextTurn || snap.compactedAwaitingNextTurn),
         source: 'antigravity-db',
       };
     }
@@ -490,10 +1065,10 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir()) {
     return {
       ...empty,
       threadId,
-      providerInstanceId: mapping.providerInstanceId,
-      driver: mapping.driver,
-      model: mapping.model,
-      isRunning: mapping.isRunning,
+      providerInstanceId: activeInstanceId || mapping.providerInstanceId,
+      driver: activeDriver,
+      model: selectedModel?.model || mapping.model,
+      isRunning: Boolean(mapping.isRunning || mapping.compactionRunning),
       uncachedIn: usedTokens,
       contextTokens: usedTokens,
       maxContextTokens: maxTokens,
@@ -503,12 +1078,5 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir()) {
     };
   }
 
-  return {
-    ...empty,
-    threadId,
-    providerInstanceId: mapping.providerInstanceId,
-    driver: mapping.driver,
-    model: mapping.model,
-    isRunning: mapping.isRunning,
-  };
+  return empty;
 }

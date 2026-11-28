@@ -1,18 +1,54 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { buildRuntimeBundle } from './capsule_ui.mjs';
+import { runDoctor } from './doctor.mjs';
 import {
   loadConfig,
   resolveAntigravityDevToolsPortFile,
   resolvePackageRoot,
+  resolveT3AsarPath,
   resolveT3DevToolsPortFile,
+  resolveT3StateDbPath,
   resolveT3UserDataDir,
+  resolveT3WindowsExecutable,
+  resolveUsageDirectories,
+  saveConfig,
 } from './paths.mjs';
 import { createQuotaProvider, toT3HttpQuotaResponse } from './quota.mjs';
-import { inspectThread } from './telemetry.mjs';
+import { readAsarPackageVersion, resolveT3SqliteTables } from './t3_adapter.mjs';
+import { inspectThread, readConversationUsage, readT3FallbackUsage } from './telemetry.mjs';
+import { createUsageHistory } from './usage_history.mjs';
+
+const SAFE_UI_PATCH_KEYS = new Set([
+  'language', 'settingsLanguage', 'panelLayout', 'density', 'quotaIndicator', 'cacheIndicator',
+  'labelCase', 'resetFormat', 'contextLayout', 'turnLayout', 'contextMarker', 'turnMarker',
+  'showContextBreakdown', 'columnLabel', 'columnValue', 'columnPercent', 'columnOrder',
+  'highlightActiveModel', 'hideUnavailableQuota', 'showCacheInFooter', 'showSpeed', 'speedEffects',
+  'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin', 'showContextWarnings',
+  'autoCompactEnabled', 'autoCompactThresholdPct', 'showRightSidebar',
+  'rightSidebarWidth', 'showSideChatCapsules', 'showRequestMetrics', 'showTurnMetrics',
+  'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots', 'effortTheme',
+  'effortMotion', 'effortTicks',
+]);
+
+export function sanitizePublicSettings(config = {}) {
+  const copy = { ...config };
+  delete copy.quotaToken;
+  return copy;
+}
+
+export function filterUiSettingsPatch(patch = {}) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return {};
+  const out = {};
+  for (const key of SAFE_UI_PATCH_KEYS) {
+    if (key in patch) out[key] = patch[key];
+  }
+  return out;
+}
 
 class CdpPageClient {
   constructor(target) {
@@ -21,6 +57,7 @@ class CdpPageClient {
     this.pending = new Map();
     this.nextId = 1;
     this.lastPayload = '';
+    this.lastUsageSig = '';
     this.closed = false;
   }
 
@@ -75,12 +112,55 @@ class CdpPageClient {
   }
 }
 
-export function startHttpBridge({ port = 47831, getStatus, getQuota }) {
+function readJsonBody(req, limitBytes = 32_768) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limitBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function startHttpBridge({
+  port = 47831,
+  getStatus,
+  getQuota,
+  getSettings = () => ({}),
+  saveSettings = null,
+  getUsage = null,
+  getDoctor = null,
+}) {
   if (port === null || port === undefined || port === false || port < 0) return null;
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Cache-Control', 'no-store');
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (url.pathname === '/health') {
       res.end(JSON.stringify({ ok: true, ...getStatus() }));
       return;
@@ -91,9 +171,56 @@ export function startHttpBridge({ port = 47831, getStatus, getQuota }) {
       return;
     }
     if (url.pathname === '/api/status') {
-      res.end(JSON.stringify({ status: getStatus(), quota: getQuota() || { groups: [] } }));
+      res.end(JSON.stringify({
+        status: getStatus(),
+        quota: getQuota() || { groups: [] },
+        settings: sanitizePublicSettings(getSettings()),
+      }));
       return;
     }
+    if (url.pathname === '/api/settings') {
+      if (req.method === 'GET') {
+        res.end(JSON.stringify(sanitizePublicSettings(getSettings())));
+        return;
+      }
+      if (req.method === 'POST' && typeof saveSettings === 'function') {
+        try {
+          const body = await readJsonBody(req);
+          const updated = saveSettings(filterUiSettingsPatch(body));
+          res.end(JSON.stringify(sanitizePublicSettings(updated)));
+        } catch (err) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: err.message || 'Bad request' }));
+        }
+        return;
+      }
+    }
+    if (url.pathname === '/api/usage' && typeof getUsage === 'function') {
+      try {
+        let scope = url.searchParams.get('scope') || undefined;
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req).catch(() => ({}));
+          if (body?.scope) scope = body.scope;
+        }
+        const usage = await getUsage(scope);
+        res.end(JSON.stringify(usage));
+      } catch (err) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: err.message || 'Usage error' }));
+      }
+      return;
+    }
+    if (url.pathname === '/api/doctor' && typeof getDoctor === 'function') {
+      try {
+        const report = await getDoctor();
+        res.end(JSON.stringify(report));
+      } catch (err) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: err.message || 'Doctor error' }));
+      }
+      return;
+    }
+
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'Not found' }));
   });
@@ -134,66 +261,350 @@ async function listT3Pages(port) {
   }
 }
 
+export function createAutoCompactController({
+  now = () => Date.now(),
+  settleMs = 1500,
+  cooldownMs = 60_000,
+  recentWindowMs = 180_000,
+} = {}) {
+  const threads = new Map();
+
+  function recordFor(threadId) {
+    let rec = threads.get(threadId);
+    if (!rec) {
+      if (threads.size >= 64) {
+        const oldest = threads.keys().next().value;
+        threads.delete(oldest);
+      }
+      rec = {
+        sawLiveTurn: false,
+        lastContextTokens: 0,
+        idleSinceMs: 0,
+        lockedAtTokens: 0,
+        lastTriggeredAtMs: 0,
+      };
+      threads.set(threadId, rec);
+    }
+    return rec;
+  }
+
+  return {
+    evaluate({
+      enabled,
+      thresholdPct = 85,
+      threadId,
+      contextTokens = 0,
+      maxContextTokens = 0,
+      isRunning = false,
+      compactionRunning = false,
+      compactedAwaitingNextTurn = false,
+      canCompact = false,
+      lastStepEpochMs = 0,
+    }) {
+      if (!threadId) return { shouldTrigger: false, status: 'no-thread', usedPctNum: 0 };
+      const rec = recordFor(threadId);
+      const nowMs = now();
+      const ctx = Number(contextTokens) || 0;
+      const maxCtx = Number(maxContextTokens) || 0;
+      const hasMax = maxCtx > 0 && ctx > 0;
+      const usedPctNum = hasMax ? Math.min(100, Math.round((ctx / maxCtx) * 100)) : 0;
+
+      if (rec.lockedAtTokens > 0 && hasMax && !compactedAwaitingNextTurn && ctx < rec.lockedAtTokens * 0.85) {
+        rec.lockedAtTokens = 0;
+      }
+
+      if (isRunning || compactionRunning) {
+        rec.sawLiveTurn = true;
+      } else if (rec.lastContextTokens > 0 && ctx > rec.lastContextTokens) {
+        rec.sawLiveTurn = true;
+      } else if (lastStepEpochMs > 0 && (nowMs - lastStepEpochMs) <= recentWindowMs) {
+        rec.sawLiveTurn = true;
+      }
+      if (ctx > 0) rec.lastContextTokens = ctx;
+
+      if (!enabled) {
+        rec.idleSinceMs = 0;
+        return { shouldTrigger: false, status: 'disabled', usedPctNum };
+      }
+      if (compactionRunning) {
+        rec.idleSinceMs = 0;
+        return { shouldTrigger: false, status: 'compacting', usedPctNum };
+      }
+      if (compactedAwaitingNextTurn) {
+        rec.idleSinceMs = 0;
+        if (ctx > 0) rec.lockedAtTokens = Math.max(rec.lockedAtTokens, ctx);
+        return { shouldTrigger: false, status: 'compacted', usedPctNum };
+      }
+
+      const limit = Math.max(50, Math.min(95, Math.round(Number(thresholdPct) || 85)));
+      if (!hasMax || usedPctNum < limit) {
+        rec.idleSinceMs = 0;
+        return { shouldTrigger: false, status: 'below-threshold', usedPctNum };
+      }
+      if (isRunning || !canCompact) {
+        rec.idleSinceMs = 0;
+        return { shouldTrigger: false, status: isRunning ? 'waiting-turn' : 'unavailable', usedPctNum };
+      }
+      if (rec.lockedAtTokens > 0) {
+        return { shouldTrigger: false, status: 'locked-same-epoch', usedPctNum };
+      }
+      if (!rec.sawLiveTurn) {
+        return { shouldTrigger: false, status: 'historical-idle', usedPctNum };
+      }
+      if (rec.lastTriggeredAtMs > 0 && (nowMs - rec.lastTriggeredAtMs) < cooldownMs) {
+        return { shouldTrigger: false, status: 'cooldown', usedPctNum };
+      }
+      if (rec.idleSinceMs === 0) rec.idleSinceMs = nowMs;
+      if ((nowMs - rec.idleSinceMs) < settleMs) {
+        return { shouldTrigger: false, status: 'settling', usedPctNum };
+      }
+      return { shouldTrigger: true, status: 'trigger', usedPctNum };
+    },
+    markTriggered(threadId, contextTokens = 0) {
+      if (!threadId) return;
+      const rec = recordFor(threadId);
+      rec.lockedAtTokens = Math.max(1, Number(contextTokens) || 1);
+      rec.lastTriggeredAtMs = now();
+      rec.idleSinceMs = 0;
+    },
+    markAttemptFailed(threadId) {
+      if (!threadId) return;
+      const rec = recordFor(threadId);
+      rec.lastTriggeredAtMs = now();
+      rec.idleSinceMs = 0;
+    },
+  };
+}
+
+function hasActiveT3Runs(userDataDir) {
+  const dbPath = resolveT3StateDbPath(userDataDir);
+  if (!existsSync(dbPath)) return false;
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const { tables, present } = resolveT3SqliteTables(db);
+    if (!present.has(tables.runs)) return false;
+    const row = db
+      .prepare(
+        `SELECT count(*) AS n FROM "${tables.runs}" WHERE status IN ('running','starting','preparing','queued')`
+      )
+      .get();
+    return Number(row?.n || 0) > 0;
+  } catch {
+    return false;
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
 export async function runInjector(argv = process.argv.slice(2)) {
   const ensureT3 = argv.includes('--ensure-t3');
+  const relaunchIfNoCdp = ensureT3 || argv.includes('--relaunch-if-no-cdp');
   const rootDir = resolvePackageRoot();
-  const config = loadConfig(rootDir);
+  let config = loadConfig(rootDir);
   const userDataDir = resolveT3UserDataDir();
-  const t3PortFile = resolveT3DevToolsPortFile();
+  let t3PortFile = resolveT3DevToolsPortFile();
   const agyPortFile = resolveAntigravityDevToolsPortFile();
   const ownerTs = Date.now();
   const bundle = buildRuntimeBundle(ownerTs);
   const quotaProvider = createQuotaProvider(config, agyPortFile);
+  const autoCompact = createAutoCompactController();
   const clients = new Map();
+  let activeNativeIds = [];
+  const usageHistory = createUsageHistory({
+    getDirectories: scope => resolveUsageDirectories(userDataDir, scope),
+    readRequests: readConversationUsage,
+    readExtraRequests: () => readT3FallbackUsage(userDataDir),
+    getActiveIds: () => activeNativeIds,
+  });
+
+  let lastUsageReadAt = 0;
+  let lastUsageScope = '';
   let lastNotice = '';
   let lastLaunchAttemptMs = 0;
-  let lastSummary = { cdp: 'init', pages: 0, threadId: '' };
+  let lastShortcutCheckMs = 0;
+  let antigravityAutoLaunched = false;
+  let lastSummary = { cdp: 'init', pages: 0, threadId: '', composers: 0, autoCompactEvents: 0, lastAutoCompact: null };
+
+  function applySettingsPatch(patch) {
+    const safe = filterUiSettingsPatch(patch);
+    if (!Object.keys(safe).length) return config;
+    const prevScope = config.usageScope;
+    config = saveConfig(safe, rootDir);
+    if (config.usageScope !== prevScope) {
+      lastUsageReadAt = 0;
+    }
+    for (const c of clients.values()) c.lastPayload = '';
+    return config;
+  }
+
+  function maybeAutoRepairWindowsShortcuts() {
+    if (process.platform !== 'win32') return;
+    const now = Date.now();
+    if (lastShortcutCheckMs > 0 && now - lastShortcutCheckMs < 10 * 60_000) return;
+    lastShortcutCheckMs = now;
+    const exe = resolveT3WindowsExecutable();
+    if (!exe) return;
+    const asarPath = resolveT3AsarPath('win32');
+    const t3Version = asarPath ? readAsarPackageVersion(asarPath) : '';
+    const sig = `${exe.path}|${exe.size}|${Math.trunc(exe.mtimeMs)}|${t3Version}`;
+    const statePath = join(rootDir, '.t3-install-state.json');
+    let prevSig = '';
+    try {
+      prevSig = String(JSON.parse(readFileSync(statePath, 'utf8'))?.signature || '');
+    } catch {}
+
+    if (!prevSig) {
+      try {
+        writeFileSync(statePath, JSON.stringify({ signature: sig, t3Version, checkedAt: new Date(now).toISOString() }, null, 2) + '\n', 'utf8');
+      } catch {}
+      return;
+    }
+    if (prevSig === sig) return;
+
+    const setupScript = join(rootDir, 'scripts', 'setup-windows.ps1');
+    if (!existsSync(setupScript)) return;
+    try {
+      console.log(`[t3code-capsule] Detected T3 Code update (${t3Version || exe.name}); verifying Windows shortcuts...`);
+      execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupScript, '-NoAutoStart'],
+        { encoding: 'utf8', windowsHide: true, timeout: 15_000 }
+      );
+      writeFileSync(statePath, JSON.stringify({ signature: sig, t3Version, checkedAt: new Date(now).toISOString() }, null, 2) + '\n', 'utf8');
+    } catch (err) {
+      console.warn('[t3code-capsule] Shortcut auto-repair skipped:', err.message);
+    }
+  }
 
   function maybeEnsureWindowsT3() {
-    if (!ensureT3 || process.platform !== 'win32') return;
+    if (!relaunchIfNoCdp || process.platform !== 'win32') return;
     const now = Date.now();
     if (now - lastLaunchAttemptMs < 25_000) return;
-    const exe = join(process.env.LOCALAPPDATA || '', 'Programs', 't3code', 'T3 Code (Beta).exe');
-    if (!existsSync(exe)) return;
-    lastLaunchAttemptMs = now;
+    const exe = resolveT3WindowsExecutable();
+    if (!exe || !existsSync(exe.path)) return;
+    const procBase = basename(exe.path, '.exe');
     try {
-      const psCheck = `
-        $p = Get-CimInstance Win32_Process -Filter "Name = 'T3 Code (Beta).exe'" |
-             Where-Object { $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*server.asar*' }
+      const psInspect = `
+        $p = Get-CimInstance Win32_Process -Filter "Name LIKE 'T3 Code%.exe'" |
+             Where-Object { $_.Name -notlike 'Uninstall*' -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*server.asar*' } |
+             Select-Object -First 1
         if (-not $p) { 'stopped' }
         elseif ($p.CommandLine -match '--remote-debugging-port=') { 'has-flag' }
-        else {
-          $p | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
-          Start-Sleep -Milliseconds 1500
-          Get-Process 'T3 Code (Beta)' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Milliseconds 800
-          'restarted'
-        }
+        else { 'flagless' }
       `;
-      const state = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCheck], {
+      const probe = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psInspect], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 10_000,
       }).trim().split(/\r?\n/).pop();
+
+      if (probe === 'has-flag') return;
+      if (probe === 'stopped' && !ensureT3) return;
+      if (probe === 'flagless' && hasActiveT3Runs(userDataDir)) return;
+
+      lastLaunchAttemptMs = now;
+      let state = probe;
+      if (probe === 'flagless') {
+        const escapedProc = procBase.replace(/'/g, "''");
+        const psStop = `
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notlike 'Uninstall*' } | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }
+          Start-Sleep -Milliseconds 1500
+          Get-Process -Name '${escapedProc}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'T3 Code*' -and $_.ProcessName -notlike 'Uninstall*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Milliseconds 800
+          'restarted'
+        `;
+        state = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psStop], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 10_000,
+        }).trim().split(/\r?\n/).pop();
+      }
       if (state === 'stopped' || state === 'restarted') {
-        console.log(`[t3code-capsule] Launching T3 Code with --remote-debugging-port=0 (${state})...`);
-        const child = spawn(exe, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1'], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        });
-        child.unref();
+        console.log(`[t3code-capsule] Launching ${exe.name} with --remote-debugging-port=0 (${state})...`);
+        execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `Start-Process -FilePath '${exe.path.replace(/'/g, "''")}' -ArgumentList '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1' -WindowStyle Normal`,
+          ],
+          { encoding: 'utf8', windowsHide: true, timeout: 10_000 }
+        );
       }
     } catch (err) {
       console.warn('[t3code-capsule] Auto-launch skipped:', err.message);
     }
   }
 
+  function maybeAutoLaunchAntigravity(quotaReason, activeDriver) {
+    if (process.platform !== 'win32' || antigravityAutoLaunched) return;
+    if (config.autoLaunchAntigravityForQuota !== true || config.enableAntigravityCdpBridge === false) return;
+    if (activeDriver && activeDriver !== 'antigravity') return;
+    if (!['cdp-offline', 'cdp-stale-expired', 'cdp-missing-port'].includes(quotaReason)) return;
+    antigravityAutoLaunched = true;
+    const exe = join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity', 'Antigravity.exe');
+    if (!existsSync(exe)) return;
+    try {
+      const running = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "if (Get-Process 'Antigravity' -ErrorAction SilentlyContinue) { 'running' } else { 'stopped' }",
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 5000 }
+      ).trim().split(/\r?\n/).pop();
+      if (running !== 'stopped') return;
+      console.log('[t3code-capsule] Launching Antigravity Desktop minimized with --remote-debugging-port=0 for live quota...');
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1' -WindowStyle Minimized`,
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 10_000 }
+      );
+    } catch (err) {
+      console.warn('[t3code-capsule] Antigravity auto-launch skipped:', err.message);
+    }
+  }
+
+  maybeAutoRepairWindowsShortcuts();
+
   const bridge = config.httpBridgePort > 0
     ? startHttpBridge({
         port: config.httpBridgePort,
         getStatus: () => lastSummary,
         getQuota: () => quotaProvider.peekCached(),
+        getSettings: () => config,
+        saveSettings: applySettingsPatch,
+        getUsage: scope => usageHistory.read({ scope: scope || config.usageScope }),
+        getDoctor: async () => {
+          let liveDomDiag = null;
+          const firstClient = [...clients.values()].find(c => !c.closed);
+          if (firstClient) {
+            liveDomDiag = await firstClient.evalValue('globalThis.__t3CapsuleDeck?.diagnose?.() ?? null').catch(() => null);
+            if (liveDomDiag) liveDomDiag = { attached: true, ...liveDomDiag };
+          }
+          const report = await runDoctor({
+            rootDir,
+            userDataDir,
+            config,
+            liveDomDiag,
+            checkBridgeHttp: false,
+          });
+          return {
+            ...report,
+            status: lastSummary,
+            quota: quotaProvider.peekCached(),
+          };
+        },
       })
     : null;
 
@@ -217,6 +628,8 @@ export async function runInjector(argv = process.argv.slice(2)) {
       lastSummary.pages = pages.length;
 
       if (status !== 'ok') {
+        t3PortFile = resolveT3DevToolsPortFile();
+        maybeAutoRepairWindowsShortcuts();
         maybeEnsureWindowsT3();
         const msg = `[t3code-capsule] Waiting for T3 Code CDP (${status}). Run setup script and relaunch T3 Code from shortcut.`;
         if (lastNotice !== msg) { console.log(msg); lastNotice = msg; }
@@ -228,6 +641,8 @@ export async function runInjector(argv = process.argv.slice(2)) {
       for (const [id, c] of clients) {
         if (!activeIds.has(id) || c.closed) { c.close(); clients.delete(id); }
       }
+
+      const publicPrefs = sanitizePublicSettings(config);
 
       for (const page of pages) {
         let client = clients.get(page.id);
@@ -246,35 +661,160 @@ export async function runInjector(argv = process.argv.slice(2)) {
           if (ok === 'superseded') { await shutdown('superseded'); return; }
           if (!ok) continue;
           client.lastPayload = '';
+          client.lastUsageSig = '';
           state = await client.evalValue(`globalThis.__t3CapsuleDeck?.readState()??null`);
         }
-        if (!state?.hasFooter) continue;
 
+        if (state?.hasPendingSettings) {
+          const patch = await client.evalValue(`globalThis.__t3CapsuleDeck?.consumePendingSettings()??null`);
+          if (patch && Object.keys(patch).length) {
+            applySettingsPatch(patch);
+          }
+        }
+
+        if (!state?.hasFooter && !state?.hasRightPanel) {
+          lastSummary.composers = 0;
+          continue;
+        }
+
+        const composers = Array.isArray(state.composers) && state.composers.length
+          ? state.composers
+          : state.hasFooter
+            ? [{
+                slotId: 'slot-1',
+                isSidePane: false,
+                threadId: state.threadId,
+                modelText: state.modelText,
+                modelSelection: state.modelSelection,
+                nativeLimits: state.nativeLimits,
+              }]
+            : [];
+
+        const slots = {};
+        let primarySlot = null;
+        let lastQuotaSource = 'none';
+        const seenNative = [];
+
+        if (composers.length) {
+          for (const comp of composers) {
+            const telemetry = inspectThread(comp.threadId, userDataDir, comp.modelSelection);
+            if (telemetry.threadId) seenNative.push(telemetry.threadId);
+            const quota = await quotaProvider.getQuota({
+              nativeAccounts: comp.nativeLimits,
+              activeAccount: telemetry.activeAccount,
+              activeDriver: telemetry.driver,
+              antigravityInstanceCount: telemetry.antigravityInstanceCount,
+              exhaustions: telemetry.exhaustions,
+            });
+            if (quota.groups.length === 0) {
+              maybeAutoLaunchAntigravity(quota.reason, telemetry.driver);
+            }
+            lastQuotaSource = quota.source;
+            const entry = {
+              ...telemetry,
+              autoCompactStatus: 'below-threshold',
+              modelText: comp.modelSelection?.model || comp.modelText || telemetry.model,
+              quota,
+              prefs: sanitizePublicSettings(config),
+            };
+            const ac = autoCompact.evaluate({
+              enabled: config.autoCompactEnabled !== false,
+              thresholdPct: config.autoCompactThresholdPct,
+              threadId: telemetry.threadId,
+              contextTokens: telemetry.contextTokens,
+              maxContextTokens: telemetry.maxContextTokens,
+              isRunning: telemetry.isRunning || Boolean(comp.isSendBusy),
+              compactionRunning: telemetry.compactionRunning,
+              compactedAwaitingNextTurn: telemetry.compactedAwaitingNextTurn,
+              canCompact: Boolean(comp.canCompact),
+              lastStepEpochMs: telemetry.lastStepEpochMs,
+            });
+            let autoCompactStatus = ac.status;
+            if (ac.shouldTrigger) {
+              const trig = await client.evalValue(
+                `globalThis.__t3CapsuleDeck?.triggerCompact(${JSON.stringify(telemetry.threadId)})??null`
+              );
+              if (trig?.ok) {
+                autoCompact.markTriggered(telemetry.threadId, telemetry.contextTokens);
+                autoCompactStatus = 'compacting';
+                lastSummary.autoCompactEvents = (lastSummary.autoCompactEvents || 0) + 1;
+                lastSummary.lastAutoCompact = {
+                  threadId: telemetry.threadId,
+                  usedPct: ac.usedPctNum,
+                  at: new Date().toISOString(),
+                };
+                console.log(`[t3code-capsule] Auto-compacted thread ${telemetry.threadId} at ${ac.usedPctNum}% (>= ${config.autoCompactThresholdPct}%)`);
+              } else {
+                autoCompact.markAttemptFailed(telemetry.threadId);
+              }
+            }
+            entry.autoCompactStatus = autoCompactStatus;
+            slots[comp.slotId] = entry;
+            if (!comp.isSidePane && !primarySlot) primarySlot = entry;
+          }
+        } else {
+          const telemetry = inspectThread(state.threadId, userDataDir, state.modelSelection);
+          const quota = await quotaProvider.getQuota({
+            nativeAccounts: state.nativeLimits,
+            activeAccount: telemetry.activeAccount,
+            activeDriver: telemetry.driver,
+            antigravityInstanceCount: telemetry.antigravityInstanceCount,
+            exhaustions: telemetry.exhaustions,
+          });
+          if (quota.groups.length === 0) {
+            maybeAutoLaunchAntigravity(quota.reason, telemetry.driver);
+          }
+          lastQuotaSource = quota.source;
+          primarySlot = {
+            ...telemetry,
+            modelText: state.modelSelection?.model || state.modelText || telemetry.model,
+            quota,
+            prefs: sanitizePublicSettings(config),
+          };
+        }
+        if (seenNative.length) activeNativeIds = seenNative;
+
+        const freshPrefs = sanitizePublicSettings(config);
         lastSummary.threadId = state.threadId || '';
-        const telemetry = inspectThread(state.threadId, userDataDir);
-        const quota = await quotaProvider.getQuota(state.nativeLimits);
-        const payload = {
-          ...telemetry,
-          modelText: state.modelText || telemetry.model,
-          quota,
-          prefs: {
-            language: config.language,
-            showSpeed: config.showSpeed,
-            speedEffects: config.speedEffects,
-            showCacheWarnings: config.showCacheWarnings,
-            cacheWarnMin: config.cacheWarnMin,
-            cacheColdMin: config.cacheColdMin,
-            showContextWarnings: config.showContextWarnings,
-            quotaIndicator: config.quotaIndicator,
-          },
-        };
-        const json = JSON.stringify(payload);
+        lastSummary.composers = composers.length;
+
+        const json = JSON.stringify({
+          slots,
+          primary: primarySlot || Object.values(slots)[0] || null,
+          prefs: freshPrefs,
+          bridgePort: config.httpBridgePort,
+        });
         if (json !== client.lastPayload) {
           const applied = await client.evalValue(`globalThis.__t3CapsuleDeck?.apply(${json})??false`);
           if (applied) {
             client.lastPayload = json;
-            const attachedMsg = `[t3code-capsule] Attached to T3 Code (thread=${state.threadId || 'draft'}, quota=${quota.source})`;
+            const attachedMsg = `[t3code-capsule] Attached to T3 Code (thread=${state.threadId || 'draft'}, composers=${composers.length}, right=${state.rightPanelMode}, quota=${lastQuotaSource})`;
             if (lastNotice !== attachedMsg) { console.log(attachedMsg); lastNotice = attachedMsg; }
+          }
+        }
+
+        const nowMs = Date.now();
+        const usageEnabled = config.showUsageActivity !== false || config.showModelUsage !== false;
+        const needUsageRefresh = usageEnabled && (
+          lastUsageScope !== config.usageScope ||
+          nowMs - lastUsageReadAt >= 15_000 ||
+          (state.wantUsage && !client.lastUsageSig)
+        );
+        if (needUsageRefresh) {
+          lastUsageReadAt = nowMs;
+          lastUsageScope = config.usageScope;
+          const usage = await usageHistory.read({ scope: config.usageScope });
+          const uJson = JSON.stringify(usage);
+          if (uJson !== client.lastUsageSig) {
+            await client.evalValue(`globalThis.__t3CapsuleDeck?.applyUsage(${uJson})??false`);
+            client.lastUsageSig = uJson;
+          }
+        } else if (usageEnabled && !client.lastUsageSig) {
+          const cachedUsage = usageHistory.peekCached(config.usageScope);
+          if (cachedUsage.ready) {
+            const uJson = JSON.stringify(cachedUsage);
+            await client.evalValue(`globalThis.__t3CapsuleDeck?.applyUsage(${uJson})??false`);
+            client.lastUsageSig = uJson;
           }
         }
       }

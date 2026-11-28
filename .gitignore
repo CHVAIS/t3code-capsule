@@ -1,5 +1,7 @@
 config.json
 .quota-cache.json
+.t3-install-state.json
+.tmp-test/
 *.log
 .DS_Store
 Thumbs.db

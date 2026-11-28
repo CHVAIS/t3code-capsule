@@ -1,0 +1,95 @@
+---
+name: t3code-bottom-capsule
+description: >-
+  Architecture, core implementation principles, anti-regression rules, and
+  cross-platform deployment runbook for the T3 Code bottom-bar telemetry &
+  quota capsule + right-side agy-capsule sidebar (t3code-capsule: simultaneous
+  model selector, context %, cache %, real-time tok/s, per-account 5-hour &
+  weekly remaining quota %, desktop-free agy CLI statusLine quota bridge,
+  auto-compact at 85%, exhaustion cooldown tracking, token activity heatmap,
+  usage by model charts, update-resilience diagnostics, and Windows/macOS
+  autostart). Activate whenever setting up, migrating across macOS/Windows
+  machines, debugging quota/telemetry anomalies, upgrading T3 Code, or
+  extending UI displays in T3 Code.
+---
+
+# T3 Code Telemetry & Quota Capsule + Right-Side Panel (`t3code-capsule`)
+
+Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows path: `D:\AI_tools\agy_downloads\t3code-capsule`).
+
+## 1. Core Design Principles
+
+1. **Zero-Intrusive External CDP Sidecar (No `asar` Patching, Zero `node_modules`)**:
+   - Do **not** modify `app.asar` or `server.asar` (survives T3 Code auto-updates) and install **zero** npm dependencies.
+   - Use pure Node.js `>=22.5` built-ins (`node:sqlite`, `WebSocket`, `fetch`, `node:http`, `node:crypto`) to attach to T3 Code via Chrome DevTools Protocol (`DevToolsActivePort`) and inject isolated **Shadow DOM** hosts for both composer bottom strips (`#t3-capsule-host`) and the right-side `agy-capsule` sidebar (`#t3-capsule-sidebar-host`).
+2. **Simultaneous 5-Metric Bottom Bar + Nested Popovers (`UI_VERSION = 11`)**:
+   - Keep T3 Code's native model selector untouched on the left, followed immediately by two interactive pills:
+     - **Context, Cache & Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline; nested hover/click popover shows `cache XX%` (fresh/warning/cold), `used / max` tokens, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), and `TTFT–duration` + `tok/s` (holding speed tier color for 15s after completion when `speedEffects !== false`).
+     - **Quota Pill (`5h XX%` + `weekly XX%`)**: Matches the active model's pool (`Gemini`, `Claude`, `Codex`) on the bar; nested hover/click popover shows active account label, model pools with `5 hours` / `weekly` SVG rings or bars & reset countdowns, and any `Cooldown (other accounts)` entries.
+3. **Full Right-Side `agy-capsule` Panel (`统计 | 设置 | 模型`)**:
+   - **统计**: Context breakdown & cache bar, multi-pool quotas, optional request/turn metrics, **`token activity`** (53-week responsive heatmap with `daily | weekly` toggle + today/week/month/all-time totals), and **`usage by model`** (stacked bars with `day | week | month` + `‹ / ›` paging).
+   - **设置**: Live visual preference editor synced via HTTP `GET/POST /api/settings` (and CDP `pendingSettingsPatch` fallback), persisting validated UI keys into `config.json` (`cacheWarnMin`/`cacheColdMin` bounds and `autoCompactEnabled`/`autoCompactThresholdPct` `50..95` enforced; transport/secret keys filtered out of HTTP patches).
+   - **模型**: Live T3 provider account & model switcher reading `providerStatuses` + `onProviderModelSelect` from T3 Code's React Fiber, plus interactive elemental effort & Orchestrator preview.
+4. **Draft-Preserving Auto-Compaction (`>= 85%`)**:
+   - `createAutoCompactController` in `src/injector.mjs` monitors `contextTokens / maxContextTokens`, thread activity, and post-compaction epochs (`compactionRunning` + `compactedAwaitingNextTurn` from `state*.sqlite` and `conversations/<id>.db`), triggering `globalThis.__t3CapsuleDeck.triggerCompact(threadId)` (via React Fiber `onCompactContext`) only when idle & settled (`settleMs`), leaving composer draft text untouched and preventing repeat triggers in the same epoch.
+
+---
+
+## 2. Data Pipeline & Internal Mappings
+
+1. **Hash-Routed Thread Extraction**:
+   - T3 Code Desktop routes via `t3code://app/#/<environmentId>/<threadId>`. Always extract the active `threadId` as the last UUID matched across **`location.pathname + ' ' + location.hash`** (never `location.pathname` alone, which is `/`).
+2. **Read-Only Dynamic SQLite Mapping (`~/.t3/userdata/state*.sqlite`)**:
+   - `resolveT3StateDbPath(userDataDir)` discovers the active `statev*.sqlite` (including `statev2.sqlite`, `statev3.sqlite`) and `resolveT3SqliteTables(db)` in `src/t3_adapter.mjs` picks the highest `orchestration_v*_projection_*` schema present.
+   - Always open with `new DatabaseSync(..., { readOnly: true })` and close handles in `finally`.
+3. **Antigravity ACP Conversation Protobuf Telemetry & Usage History**:
+   - Located at `<t3UserData>/providers/antigravity/<sha256(providerInstanceId)>/antigravity-acp/conversations/<nativeThreadId>.db`.
+   - Decode `gen_metadata`, `steps`, and `executor_metadata` protobuf blobs to compute context breakdown, `cache %`, `TTFT`, `tok/s`, `speedCompletedAtMs`, and `turnMetrics`. Fall back to `turnTokenUsage` for non-Antigravity providers.
+   - `src/usage_history.mjs` scans `resolveUsageDirectories(userDataDir, usageScope)` incrementally by `db+wal` file stamp, deduplicating requests across files by `response_id`/`message_id`.
+4. **Compliant Multi-Source Quota Resolution, Account Isolation & Exhaustion Overlay**:
+   - Priority: (1) Optional `quotaUrl` (`HttpQuotaResponse` v1) -> (2) Antigravity Desktop CDP Fiber RPC (`retrieveUserQuotaSummary()` + `getUserStatus()` via `Antigravity/DevToolsActivePort`, when Desktop is already running) -> (3) **Desktop-Free `agy` CLI `statusLine` Bridge (`fetchAgyCliQuotaDetailed`, default `agyCliQuotaIntervalSec = 60`s)** -> (4) T3 Code native React Fiber `usage` limits filtered by `instanceId` -> (5) Local `.quota-cache.json` v2 (`quotaStaleLimitSec = 180`s hard expiry).
+   - **Compliance Rule**: Never extract Antigravity OAuth tokens from disk to call undocumented internal APIs. Always use the official `agy --log-file NUL --settings '{"statusLine":...}'` interface with `buildCleanAgyCliEnv()` (stripping `SSH_*` / `AGY_ACP_*` / `ANTIGRAVITY_*` / `GEMINI_HOME` so `agy` reads normal OS keyring auth, and prepending `dirname(process.execPath)` to `PATH`).
+   - **Authoritative `state*.sqlite` Exhaustion Overlay**: Scans `turn_items` (`type = 'error'`, `failure.class = 'usage_limit'` / `RESOURCE_EXHAUSTED`) to force `0%` + reset countdown on the active account and show other exhausted accounts under `Cooldown (other accounts)`.
+   - Local loopback endpoints (`http://127.0.0.1:47831`): `/health`, `/api/status`, `/api/doctor`, `/t3-quota.json`, `GET/POST /api/settings` (CORS enabled), and `GET/POST /api/usage`.
+
+---
+
+## 3. Critical DOM, Quota, Update-Resilience & OS Pitfalls (Anti-Regression Rules)
+
+1. **Multi-Composer & Dual Composer Modes (`resting` vs `footer` + `/btw` `[data-side-chat-pane]`)**:
+   - Track `[data-slot="composer-shell"]` via `WeakMap` (`slotId`); support both `[data-chat-composer-footer="true"]` and `[data-chat-composer-resting-controls="true"]`; extract each shell's own `activeThreadId` and `modelSelection` from React Fiber (never fall back a `/btw` side-pane composer to `location.hash`).
+2. **Right-Side Panel Coexistence (`#t3-capsule-tab` vs `#t3-capsule-right-dock`)**:
+   - When `[data-workspace-area="panel"]` is open, inject `#t3-capsule-tab` politely (`capsuleTabActive = false` initially when side-chat/native tab is active). When closed, mount resizable `<aside id="t3-capsule-right-dock">` and account for `.wco` topbar inset on Windows.
+   - Use `.sidebar-root[data-*]` selectors inside the sidebar `ShadowRoot` (never `document.body`).
+3. **Centralized T3 Adapter & Update Resilience (`src/t3_adapter.mjs` + `scripts/doctor.mjs`)**:
+   - Never hardcode `T3 Code (Beta).exe`, `t3code-v2`, `statev2.sqlite`, or `orchestration_v2_projection_*` in runtime logic; use `resolveT3WindowsExecutable()`, `resolveT3AsarPath()`, `resolveT3DevToolsPortFile()`, `resolveT3StateDbPath()`, `readAsarPackageVersion()`, and `resolveT3SqliteTables()`.
+   - When Windows NSIS updates overwrite `.lnk` shortcuts, `maybeAutoRepairWindowsShortcuts()` detects `.exe`/`app.asar` changes (`.t3-install-state.json`) and automatically runs `setup-windows.ps1 -NoAutoStart`.
+   - Keep all T3 DOM selectors and Fiber prop names in `src/t3_adapter.mjs` and verify compatibility anytime with `node scripts/doctor.mjs` or `GET /api/doctor` (`__t3CapsuleDeck.diagnose()`).
+4. **Windows `agy` CLI `statusLine.command` No-Quotes Pitfall**:
+   - On Windows, `agy.exe` (`v1.5.x`) fails (`hit: 0`) whenever `statusLine.command` contains double quotes (`"`). Ensure `node` directory is on `PATH` in `buildCleanAgyCliEnv()`, spawn with `cwd: dirname(bridgeScript)`, and pass `node <bridgeScript> <url>` with **zero double quotes**, `stdin.end()` immediately, `--log-file NUL` (Windows) / `/dev/null` (POSIX), and `windowsHide: true`.
+5. **Windows Login Autostart & Safe Mid-Turn Hot-Reload**:
+   - `scripts/setup-windows.ps1` patches Desktop, Start Menu, and TaskBar/StartMenu pinned `*T3 Code*.lnk` files and registers Scheduled Task **`T3CodeCapsule`** (`AtLogOn` -> `wscript.exe //B //NoLogo scripts\launch-hidden.vbs` -> `node.exe "src\injector.mjs" --relaunch-if-no-cdp`).
+   - Note that `CommandLine` is `"src\injector.mjs" --relaunch-if-no-cdp` (relative to `WorkingDirectory`), so when hot-reloading, always match `*injector.mjs*` — stop ONLY that `node.exe` PID, wait briefly for port `47831` release, then start `T3CodeCapsule` (`Start-ScheduledTask -TaskName 'T3CodeCapsule'`). **Never** kill or restart `T3 Code*.exe` or `Antigravity.exe` mid-turn.
+   - `hasActiveT3Runs(userDataDir)` blocks `--relaunch-if-no-cdp` from killing a flagless T3 instance while any run is `running|starting|preparing|queued`.
+6. **Strict Quota Anti-Fake-100% Rules**:
+   - Enforce `quotaStaleLimitSec = 180`s expiry (never use multi-hour disk caches), isolate every account strictly by `emailHash` (`cdp:<hash>` / `cli:<hash>`), and always overlay `state*.sqlite` `usage_limit` / `RESOURCE_EXHAUSTED` exhaustions. Also map epoch-0 placeholders (`1970-01-01T00:00:00Z`) from `agy` CLI `statusLine` to `undefined`.
+
+---
+
+## 4. Quick Start, Upgrade Check & Verification
+
+- **macOS**:
+  ```bash
+  git clone https://github.com/CHVAIS/t3code-capsule.git ~/t3code-capsule
+  cd ~/t3code-capsule && chmod +x scripts/start-macos.sh
+  ./scripts/start-macos.sh --install-skill
+  ```
+- **Windows**:
+  ```powershell
+  git clone https://github.com/CHVAIS/t3code-capsule.git D:\AI_tools\agy_downloads\t3code-capsule
+  powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3code-capsule\scripts\setup-windows.ps1
+  ```
+- **Verification & Doctor**:
+  - `node test/verify.mjs` (set `T3_CAPSULE_TEST_THREAD_ID=<uuid>` for live DB checks; cleans up `.tmp-test`).
+  - `node scripts/doctor.mjs` (and `GET http://127.0.0.1:47831/api/doctor`, `/api/status`, `/api/settings`, `/api/usage`).
+  - Via T3 CDP: confirm `globalThis.__t3CapsuleDeck?.readState().version === 11`.
