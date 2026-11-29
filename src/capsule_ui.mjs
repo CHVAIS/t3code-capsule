@@ -10,7 +10,7 @@ import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 import { createTurnPresentation } from './turn_ui.mjs';
 
-export const UI_VERSION = 17;
+export const UI_VERSION = 18;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -1660,6 +1660,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     function ensureTopbarToggle() {
       const host = qFirst(document, ADAPTER.selectors.topbarControls);
       if (!host) return;
+      for (const stray of document.querySelectorAll('#t3-capsule-topbar-toggle')) {
+        if (stray !== topbarBtnEl || stray.parentElement !== host) stray.remove();
+      }
       if (!topbarBtnEl || topbarBtnEl.parentElement !== host) {
         topbarBtnEl?.remove();
         const btn = document.createElement('button');
@@ -1903,6 +1906,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       unmountBottomHosts();
       unmountNativeTab();
       unmountDock();
+      for (const stray of document.querySelectorAll('#t3-capsule-topbar-toggle, #t3-capsule-tab, #t3-capsule-right-dock')) stray.remove();
       topbarBtnEl?.remove();
       topbarBtnEl = null;
       topbarMetaEl = null;
