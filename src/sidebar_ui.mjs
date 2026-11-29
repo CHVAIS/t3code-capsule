@@ -470,6 +470,7 @@ export const SIDEBAR_CSS = `
   .setting-num-dot { width: 5px; height: 5px; border-radius: 50%; }
   .setting-num-warn { background: #d4940a; } .setting-num-cold { background: #e06c75; }
   .setting-num input[type="number"] { width: 26px; padding: 0; border: 0; background: transparent; color: var(--foreground, #18181b); font: inherit; text-align: right; outline: none; }
+.setting-num input#opt-auto-compact-k { width: 32px; }
   .pv-cache-warn, .pv-ctx-warn { display: flex; align-items: center; gap: 6px; }
   [data-setting-card="showCacheWarnings"][data-checked="true"] .pv-ca-2 .pv-svg { color: #d4940a; }
   [data-setting-card="showCacheWarnings"][data-checked="true"] .pv-ca-3 .pv-svg { color: #e06c75; }
@@ -690,6 +691,7 @@ export const SIDEBAR_HTML = `
             <span class="setting-help-dot" aria-hidden="true">?</span>
             <div class="setting-thresholds">
               <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-auto-compact-pct" name="autoCompactThresholdPct" type="number" min="50" max="95" value="85" /><span class="setting-num-unit">%</span></label>
+              <label class="setting-num"><span class="setting-num-dot setting-num-cold"></span><input id="opt-auto-compact-k" name="autoCompactThresholdK" type="number" min="0" max="2000" value="200" /><span class="setting-num-unit">k</span></label>
             </div>
           </div>
           <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.autoCompactEnabled}</div>
@@ -827,7 +829,7 @@ export function buildSidebarRuntimeCode() {
         showCacheWarnings: 'Cache expiry alert', showContextWarnings: 'Context overload alert',
         showRequestErrors: 'Request failure alert', showQueueWarnings: 'First-token wait alert',
         autoCompactEnabled: 'Auto-compact context',
-        autoCompactTip: 'Automatically dispatches /compact once a turn finishes at or above this context % (preserves unsent draft text).',
+        autoCompactTip: 'Automatically dispatches /compact once a turn finishes and context reaches EITHER the % of the model window OR the absolute k-token budget (0k = off), whichever comes first (preserves unsent draft text).',
         showSpeed: 'Generation speed', speedEffects: 'Speed dot effects',
         usageScope: 'Usage scope', scopeT3: 'T3 Code only', scopeAll: 'All local Antigravity',
         showUsageActivity: 'Token activity heatmap', showModelUsage: 'Usage by model chart',
@@ -869,7 +871,7 @@ export function buildSidebarRuntimeCode() {
         showCacheWarnings: '缓存过期提醒', showContextWarnings: '上下文过载提醒',
         showRequestErrors: '请求失败提醒', showQueueWarnings: '首字等待提醒',
         autoCompactEnabled: '上下文超限自动压缩',
-        autoCompactTip: '本轮回复结束且上下文占比达到设定阈值时，自动无损执行 /compact（保留输入框草稿，绝不中途打断）。',
+        autoCompactTip: '本轮回复结束后，上下文达到「窗口占比 %」或「绝对 token 上限 k」任一阈值（先到先触发，0k 为关闭），自动无损执行 /compact（保留输入框草稿，绝不中途打断）。',
         showSpeed: '生成速度', speedEffects: '速度状态动效',
         usageScope: '统计范围', scopeT3: '仅 T3 Code', scopeAll: 'T3 + 本机 Antigravity',
         showUsageActivity: 'Token 活动热力图', showModelUsage: '按模型统计柱状图',
@@ -911,7 +913,7 @@ export function buildSidebarRuntimeCode() {
         showCacheWarnings: '快取過期提醒', showContextWarnings: '上下文過載提醒',
         showRequestErrors: '請求失敗提醒', showQueueWarnings: '首字等待提醒',
         autoCompactEnabled: '上下文超限自動壓縮',
-        autoCompactTip: '本輪回覆結束且上下文佔比達到設定門檻時，自動無損執行 /compact（保留輸入框草稿，絕不中途打斷）。',
+        autoCompactTip: '本輪回覆結束後，上下文達到「視窗佔比 %」或「絕對 token 上限 k」任一門檻（先到先觸發，0k 為關閉），自動無損執行 /compact（保留輸入框草稿，絕不中途打斷）。',
         showSpeed: '生成速度', speedEffects: '速度狀態動效',
         usageScope: '統計範圍', scopeT3: '僅 T3 Code', scopeAll: 'T3 + 本機 Antigravity',
         showUsageActivity: 'Token 活動熱力圖', showModelUsage: '按模型統計長條圖',
@@ -1323,7 +1325,7 @@ export function buildSidebarRuntimeCode() {
         const fe = q('[data-field-editor]');
         if (fe) fe.innerHTML = renderFieldEditorHtml(prefs, setDict);
         const acPv = q('[data-auto-compact-pv]');
-        if (acPv) acPv.textContent = '≥ ' + (prefs.autoCompactThresholdPct ?? 85) + '% → /compact';
+        if (acPv) acPv.textContent = '≥ ' + (prefs.autoCompactThresholdPct ?? 85) + '%' + (Number(prefs.autoCompactThresholdK) > 0 ? ' | ' + prefs.autoCompactThresholdK + 'k' : '') + ' → /compact';
       }
 
       const fxPreview = (() => {

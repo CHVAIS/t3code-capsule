@@ -311,10 +311,13 @@ export function buildPresentationCode() {
         ? (hasMax && ctx > 0 ? (t.compactedNextTurn + ' · ' + t.compactedWas + ' ' + usedPct) : t.compactedNextTurn)
         : usedFrac;
 
+      const acPctLimit = Math.max(50, Math.min(95, Number(prefs.autoCompactThresholdPct) || 85));
+      const acK = Math.max(0, Number(prefs.autoCompactThresholdK) || 0);
+      const acKPct = acK > 0 && hasMax ? Math.max(1, Math.round((acK * 1000 / maxCtx) * 100)) : 0;
       const errPct = prefs.autoCompactEnabled !== false
-        ? Math.max(50, Math.min(95, Number(prefs.autoCompactThresholdPct) || 85))
+        ? (acKPct > 0 ? Math.min(acPctLimit, acKPct) : acPctLimit)
         : 90;
-      const warnPct = Math.min(errPct - 5, 75);
+      const warnPct = Math.max(1, Math.min(errPct - 5, 75));
       const contextTone = isCompactedPending ? 'compacted'
         : compactState === 'compacting' ? 'compacting'
         : prefs.showContextWarnings === false ? ''

@@ -30,6 +30,7 @@
   "queueWarnSec": 30,
   "autoCompactEnabled": true,
   "autoCompactThresholdPct": 85,
+  "autoCompactThresholdK": 200,
   "showRightSidebar": true,
   "rightSidebarWidth": 332,
   "showSideChatCapsules": true,

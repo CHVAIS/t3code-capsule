@@ -321,6 +321,11 @@ try {
   assert.equal(normalizeConfig({ density: 'spacious' }).density, 'spacious');
   assert.equal(normalizeConfig({ autoCompactThresholdPct: 10 }).autoCompactThresholdPct, 85);
   assert.equal(normalizeConfig({ autoCompactThresholdPct: 99 }).autoCompactThresholdPct, 85);
+  assert.equal(normalizeConfig({}).autoCompactThresholdK, 200);
+  assert.equal(normalizeConfig({ autoCompactThresholdK: 0 }).autoCompactThresholdK, 0);
+  assert.equal(normalizeConfig({ autoCompactThresholdK: 350 }).autoCompactThresholdK, 350);
+  assert.equal(normalizeConfig({ autoCompactThresholdK: 5000 }).autoCompactThresholdK, 200);
+  assert.deepEqual(filterUiSettingsPatch({ autoCompactThresholdK: 150 }), { autoCompactThresholdK: 150 });
   assert.equal(normalizeConfig({ enableAgyCliQuotaBridge: false }).enableAgyCliQuotaBridge, false);
   assert.equal(normalizeConfig({ enableAgyCliQuotaBridge: true }).enableAgyCliQuotaBridge, true);
   assert.equal(normalizeConfig({ agyCliQuotaIntervalSec: 120 }).agyCliQuotaIntervalSec, 120);
@@ -338,6 +343,25 @@ try {
   });
   assert.deepEqual(safePatch, { language: 'zh-CN', autoCompactEnabled: true, autoCompactThresholdPct: 85, showWeeklyInCompact: true });
   assert.equal('quotaToken' in sanitizePublicSettings({ quotaToken: 'abc', language: 'en' }), false);
+
+  // 5a. Absolute k-token auto-compact threshold (1M window: 85% alone would wait until 850k)
+  {
+    let t = 1_900_000_000_000;
+    const kc = createAutoCompactController({ now: () => t, settleMs: 1500 });
+    const kb = { enabled: true, thresholdPct: 85, thresholdK: 200, threadId: 'thread-k', maxContextTokens: 1_000_000, canCompact: true, isRunning: false };
+    assert.equal(kc.evaluate({ ...kb, contextTokens: 150_000, lastStepEpochMs: t }).status, 'below-threshold');
+    assert.equal(kc.evaluate({ ...kb, contextTokens: 210_000, lastStepEpochMs: t }).status, 'settling');
+    t += 1600;
+    assert.deepEqual(kc.evaluate({ ...kb, contextTokens: 210_000, lastStepEpochMs: t - 1600 }), { shouldTrigger: true, status: 'trigger', usedPctNum: 21 });
+    kc.markTriggered('thread-k', 210_000);
+    assert.equal(kc.evaluate({ ...kb, contextTokens: 210_000, lastStepEpochMs: t }).status, 'locked-same-epoch');
+    // compaction drops tokens -> lock released, back below threshold
+    assert.equal(kc.evaluate({ ...kb, contextTokens: 40_000, lastStepEpochMs: t }).status, 'below-threshold');
+    // thresholdK = 0 disables the absolute budget; % rule still applies
+    assert.equal(kc.evaluate({ ...kb, threadId: 'thread-k0', thresholdK: 0, contextTokens: 400_000, lastStepEpochMs: t }).status, 'below-threshold');
+    // unknown window size: absolute budget still works
+    assert.equal(kc.evaluate({ ...kb, threadId: 'thread-nomax', maxContextTokens: 0, contextTokens: 250_000, lastStepEpochMs: t }).status, 'settling');
+  }
 
   // 5b. Auto-compact state machine verification
   {

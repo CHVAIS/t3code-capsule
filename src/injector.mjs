@@ -43,7 +43,7 @@ const SAFE_UI_PATCH_KEYS = new Set([
   'showSpeed', 'speedEffects', 'speedAnimation',
   'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin', 'showContextWarnings',
   'showRequestErrors', 'showQueueWarnings', 'queueWarnSec',
-  'autoCompactEnabled', 'autoCompactThresholdPct', 'showRightSidebar',
+  'autoCompactEnabled', 'autoCompactThresholdPct', 'autoCompactThresholdK', 'showRightSidebar',
   'rightSidebarWidth', 'showSideChatCapsules', 'showWeeklyInCompact', 'showRequestMetrics', 'showTurnMetrics',
   'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots',
   'modelEffortPicker', 'hideModelTags', 'hideDefaultEffort', 'customizeModelList', 'hiddenModels', 'showEffortBar',
@@ -403,6 +403,7 @@ export function createAutoCompactController({
     evaluate({
       enabled,
       thresholdPct = 85,
+      thresholdK = 0,
       threadId,
       contextTokens = 0,
       maxContextTokens = 0,
@@ -420,7 +421,7 @@ export function createAutoCompactController({
       const hasMax = maxCtx > 0 && ctx > 0;
       const usedPctNum = hasMax ? Math.min(100, Math.round((ctx / maxCtx) * 100)) : 0;
 
-      if (rec.lockedAtTokens > 0 && hasMax && !compactedAwaitingNextTurn && ctx < rec.lockedAtTokens * 0.85) {
+      if (rec.lockedAtTokens > 0 && ctx > 0 && !compactedAwaitingNextTurn && ctx < rec.lockedAtTokens * 0.85) {
         rec.lockedAtTokens = 0;
       }
 
@@ -447,8 +448,14 @@ export function createAutoCompactController({
         return { shouldTrigger: false, status: 'compacted', usedPctNum };
       }
 
+      // Two thresholds, whichever is hit first: % of the model window, or an
+      // absolute token budget (thresholdK * 1000; 0 = off). The absolute one
+      // matters on 1M-window models where 85% would only fire at ~850k.
       const limit = Math.max(50, Math.min(95, Math.round(Number(thresholdPct) || 85)));
-      if (!hasMax || usedPctNum < limit) {
+      const kTokens = Math.max(0, Math.round(Number(thresholdK) || 0)) * 1000;
+      const overPct = hasMax && usedPctNum >= limit;
+      const overAbs = kTokens > 0 && ctx >= kTokens;
+      if (!overPct && !overAbs) {
         rec.idleSinceMs = 0;
         return { shouldTrigger: false, status: 'below-threshold', usedPctNum };
       }
@@ -915,6 +922,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
             const ac = autoCompact.evaluate({
               enabled: config.autoCompactEnabled !== false,
               thresholdPct: config.autoCompactThresholdPct,
+              thresholdK: config.autoCompactThresholdK,
               threadId: telemetry.threadId,
               contextTokens: telemetry.contextTokens,
               maxContextTokens: telemetry.maxContextTokens,
@@ -938,7 +946,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
                   usedPct: ac.usedPctNum,
                   at: new Date().toISOString(),
                 };
-                console.log(`[t3code-capsule] Auto-compacted thread ${telemetry.threadId} at ${ac.usedPctNum}% (>= ${config.autoCompactThresholdPct}%)`);
+                console.log(`[t3code-capsule] Auto-compacted thread ${telemetry.threadId} at ${ac.usedPctNum}% / ${telemetry.contextTokens} tok (>= ${config.autoCompactThresholdPct}% or ${config.autoCompactThresholdK || 0}k)`);
               } else {
                 autoCompact.markAttemptFailed(telemetry.threadId);
               }
