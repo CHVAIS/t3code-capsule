@@ -10,7 +10,7 @@ import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 import { createTurnPresentation } from './turn_ui.mjs';
 
-export const UI_VERSION = 18;
+export const UI_VERSION = 19;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -1650,11 +1650,13 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       capsuleTabEl = null;
       panelSurfaceEl?.remove();
       panelSurfaceEl = null;
+      for (const stray of document.querySelectorAll('#t3-capsule-tab, #t3-capsule-panel-surface')) stray.remove();
     }
 
     function unmountDock() {
       dockEl?.remove();
       dockEl = null;
+      for (const stray of document.querySelectorAll('#t3-capsule-right-dock')) stray.remove();
     }
 
     function ensureTopbarToggle() {
@@ -1752,6 +1754,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         }
 
         const tabRow = tabList.querySelector('[data-active-tab]')?.parentElement || tabList.querySelector('div > div') || tabList;
+        for (const stray of document.querySelectorAll('#t3-capsule-tab')) {
+          if (stray !== capsuleTabEl || stray.parentElement !== tabRow) stray.remove();
+        }
         if (!capsuleTabEl || !capsuleTabEl.isConnected) {
           capsuleTabEl?.remove();
           const tab = document.createElement('button');
@@ -1815,6 +1820,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       }
 
       currentRightMode = 'dock';
+      for (const stray of document.querySelectorAll('#t3-capsule-right-dock')) {
+        if (stray !== dockEl || stray.parentElement !== rowParent) stray.remove();
+      }
       if (!dockEl || !dockEl.isConnected) {
         dockEl?.remove();
         dockEl = document.createElement('aside');

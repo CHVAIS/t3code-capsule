@@ -815,10 +815,10 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 18);
+  assert.equal(UI_VERSION, 19);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
-  assert.ok(bundle.code.includes('grpError') && bundle.code.includes('createT3ComposerPicker') && bundle.code.includes('mountOrchestratorSwitch') && bundle.code.includes('t3-capsule-native-layout') && bundle.code.includes("querySelectorAll('#t3-capsule-topbar-toggle')"),
-    'Runtime bundle must include full agy-capsule v1.5.4 parity modules and topbar deduplication');
+  assert.ok(bundle.code.includes('grpError') && bundle.code.includes('createT3ComposerPicker') && bundle.code.includes('mountOrchestratorSwitch') && bundle.code.includes('t3-capsule-native-layout') && bundle.code.includes("querySelectorAll('#t3-capsule-topbar-toggle')") && bundle.code.includes("querySelectorAll('#t3-capsule-right-dock')"),
+    'Runtime bundle must include full agy-capsule v1.5.4 parity modules and topbar/dock deduplication');
   assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
   assert.ok(RESTART_COOLDOWN_MS >= 10 * 60_000, 'auto-restart must be rate-limited to avoid loops');
   assert.ok(SHORTCUT_RECHECK_MS > 0 && SHORTCUT_RECHECK_MS <= 10 * 60_000, 'shortcut flags must be re-checked periodically');
