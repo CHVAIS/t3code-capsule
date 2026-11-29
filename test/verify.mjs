@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
 import { UI_VERSION, buildPresentationCode, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
+import { createT3ComposerPicker } from '../src/composer_picker.mjs';
 import { classifyRequestError, visibleLocalRequestError } from '../src/errors.mjs';
 import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
 import { summarizeGeneration, summarizeTurnQueue } from '../src/metrics.mjs';
@@ -815,7 +816,8 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 19);
+  assert.equal(UI_VERSION, 20);
+  assert.equal(bundle.version, 20);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
   assert.ok(bundle.code.includes('grpError') && bundle.code.includes('createT3ComposerPicker') && bundle.code.includes('mountOrchestratorSwitch') && bundle.code.includes('t3-capsule-native-layout') && bundle.code.includes("querySelectorAll('#t3-capsule-topbar-toggle')") && bundle.code.includes("querySelectorAll('#t3-capsule-right-dock')"),
     'Runtime bundle must include full agy-capsule v1.5.4 parity modules and topbar/dock deduplication');
@@ -1107,6 +1109,263 @@ try {
     assert.equal(aliasedCfg.orchestrator3dStyle, 'c-spark');
     assert.equal(aliasedCfg.orchestratorIcon, 'gravity');
     console.log('[PASS] agy-capsule v1.5.4 parity suite (errors, turnQueue, snapshot cache, motion themes, aliases) verified');
+
+    // Composer picker regression suite: instanceId matching, DOM stability, Orchestrator switch & effort commit
+    const prevDoc = globalThis.document;
+    const prevW = globalThis.innerWidth;
+    const prevH = globalThis.innerHeight;
+    try {
+      const toCamel = s => s.replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
+      const toKebab = s => s.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+      const matchesSel = (el, sel) => {
+        if (!el || el.nodeType !== 1) return false;
+        if (sel === ':popover-open') return Boolean(el._popoverOpen);
+        return sel.split(',').some(part => {
+          let s = part.trim();
+          const attrRe = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+          let m;
+          while ((m = attrRe.exec(s)) !== null) {
+            if (!el.hasAttribute(m[1])) return false;
+            if (m[2] !== undefined && el.getAttribute(m[1]) !== m[2]) return false;
+          }
+          s = s.replace(attrRe, '').trim();
+          const clsList = s.match(/\.[a-zA-Z0-9_-]+/g) || [];
+          for (const c of clsList) {
+            if (!el.classList.contains(c.slice(1))) return false;
+          }
+          s = s.replace(/\.[a-zA-Z0-9_-]+/g, '').trim();
+          if (s && el.tagName.toLowerCase() !== s.toLowerCase()) return false;
+          return true;
+        });
+      };
+      const createMockEl = tag => {
+        const el = {
+          nodeType: 1,
+          tagName: String(tag).toUpperCase(),
+          children: [],
+          parentElement: null,
+          _attrs: new Map(),
+          _listeners: new Map(),
+          _popoverOpen: false,
+          _text: '',
+          style: { setProperty() {} },
+          get className() { return el._attrs.get('class') || ''; },
+          set className(v) { el.setAttribute('class', v); },
+          classList: {
+            add(...cs) { const s = new Set(el.className.split(/\s+/).filter(Boolean)); cs.forEach(c => s.add(c)); el.className = [...s].join(' '); },
+            remove(...cs) { const s = new Set(el.className.split(/\s+/).filter(Boolean)); cs.forEach(c => s.delete(c)); el.className = [...s].join(' '); },
+            toggle(c, f) { if (f === undefined) f = !el.classList.contains(c); if (f) el.classList.add(c); else el.classList.remove(c); return f; },
+            contains(c) { return el.className.split(/\s+/).includes(c); },
+          },
+          dataset: new Proxy({}, {
+            get(_t, p) { return el._attrs.get('data-' + toKebab(String(p))); },
+            set(_t, p, v) { el.setAttribute('data-' + toKebab(String(p)), String(v)); return true; },
+          }),
+          get hidden() { return el._attrs.has('hidden'); },
+          set hidden(v) { if (v) el._attrs.set('hidden', ''); else el._attrs.delete('hidden'); },
+          get textContent() { return el.children.length ? el.children.map(c => c.textContent).join('') : el._text; },
+          set textContent(v) { el.children = []; el._text = String(v ?? ''); },
+          set innerHTML(html) {
+            el.children = [];
+            el._text = '';
+            const stack = [el];
+            for (const tok of String(html || '').split(/(<\/?[^>]+>)/g)) {
+              if (!tok) continue;
+              if (tok.startsWith('</')) { if (stack.length > 1) stack.pop(); continue; }
+              if (tok.startsWith('<')) {
+                const selfClose = tok.endsWith('/>');
+                const inner = tok.slice(1, selfClose ? -2 : -1).trim();
+                const sp = inner.search(/\s/);
+                const tName = sp >= 0 ? inner.slice(0, sp) : inner;
+                const child = createMockEl(tName);
+                const rest = sp >= 0 ? inner.slice(sp + 1) : '';
+                for (const m of rest.matchAll(/([a-zA-Z0-9_-]+)(?:="([^"]*)")?/g)) {
+                  child.setAttribute(m[1], m[2] ?? '');
+                }
+                stack[stack.length - 1].appendChild(child);
+                if (!selfClose && tName.toLowerCase() !== 'path') stack.push(child);
+              } else {
+                const top = stack[stack.length - 1];
+                if (!top.children.length) top._text += tok;
+              }
+            }
+          },
+          get firstElementChild() { return el.children[0] || null; },
+          get lastElementChild() { return el.children[el.children.length - 1] || null; },
+          setAttribute(k, v) { el._attrs.set(String(k), String(v)); },
+          getAttribute(k) { return el._attrs.get(String(k)) ?? null; },
+          hasAttribute(k) { return el._attrs.has(String(k)); },
+          removeAttribute(k) { el._attrs.delete(String(k)); },
+          appendChild(c) { c.parentElement = el; el.children.push(c); return c; },
+          append(...nodes) { nodes.forEach(n => el.appendChild(n)); },
+          remove() { if (el.parentElement) el.parentElement.children = el.parentElement.children.filter(x => x !== el); el.parentElement = null; },
+          addEventListener(type, fn) { const list = el._listeners.get(type) || []; list.push(fn); el._listeners.set(type, list); },
+          dispatchEvent(ev) {
+            ev.target = ev.target || el;
+            let stopped = false;
+            ev.stopPropagation = () => { stopped = true; };
+            ev.preventDefault = () => {};
+            let cur = el;
+            while (cur && !stopped) {
+              ev.currentTarget = cur;
+              for (const fn of cur._listeners.get(ev.type) || []) fn(ev);
+              cur = cur.parentElement;
+            }
+          },
+          matches(sel) { return matchesSel(el, sel); },
+          closest(sel) { for (let c = el; c; c = c.parentElement) if (matchesSel(c, sel)) return c; return null; },
+          querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+          querySelectorAll(sel) {
+            const found = [];
+            const walk = node => {
+              for (const ch of node.children) {
+                if (matchesSel(ch, sel)) found.push(ch);
+                walk(ch);
+              }
+            };
+            walk(el);
+            return found;
+          },
+          showPopover() { el._popoverOpen = true; el.dispatchEvent({ type: 'beforetoggle', newState: 'open' }); },
+          hidePopover() { el._popoverOpen = false; el.dispatchEvent({ type: 'beforetoggle', newState: 'closed' }); },
+          getBoundingClientRect() { return { left: 100, top: 600, right: 300, bottom: 630, width: 200, height: 30 }; },
+        };
+        return el;
+      };
+      globalThis.document = { createElement: createMockEl };
+      globalThis.innerWidth = 1280;
+      globalThis.innerHeight = 800;
+
+      const selectCalls = [];
+      const effortRefreshes = [];
+      let effortChoose = null;
+      let orchToggle = null;
+      const wrap = createMockEl('div');
+      const pickerFactory = createT3ComposerPicker({
+        effortEffects: () => ({ readSettings: () => ({}), onSettingsChange: () => () => {} }),
+        motionThemes: createMotionThemes,
+        mountEffortBar(choose) {
+          effortChoose = choose;
+          const element = createMockEl('div');
+          return {
+            element,
+            setOpen() {},
+            refresh(group, selected, pending, label) {
+              effortRefreshes.push({ group, selected, pending, label });
+            },
+          };
+        },
+        mountOrchestratorSwitch(onToggle) {
+          orchToggle = onToggle;
+          const element = createMockEl('div');
+          return { element, setState(st) { element.hidden = !st.visible; }, setOpen() {}, dispose() {} };
+        },
+        escapeHtml: s => String(s),
+      });
+
+      const host = pickerFactory.createPickerHost(wrap, {
+        onSelectModel(instId, slug, opts) { selectCalls.push([instId, slug, opts]); },
+      });
+
+      const claudeDesc = {
+        id: 'thought_level',
+        options: [
+          { id: 'low', label: 'Low', isDefault: false },
+          { id: 'medium', label: 'Medium', isDefault: true },
+          { id: 'high', label: 'High', isDefault: false },
+        ],
+        currentValue: '',
+      };
+      const catalog = {
+        instances: [
+          {
+            instanceId: 'ag-1',
+            displayName: '1_never',
+            driver: 'antigravity',
+            models: [
+              { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', isDefault: true, effortOptionId: 'thought_level', effortOptions: claudeDesc.options, effortDescriptor: claudeDesc },
+              { slug: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+            ],
+          },
+          {
+            instanceId: 'ag-2',
+            displayName: '4_benign',
+            driver: 'antigravity',
+            models: [
+              { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', isDefault: true, effortOptionId: 'thought_level', effortOptions: claudeDesc.options, effortDescriptor: claudeDesc },
+              { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', effortOptionId: 'thought_level', effortOptions: claudeDesc.options, effortDescriptor: claudeDesc },
+              { slug: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+            ],
+          },
+        ],
+      };
+      const baseState = {
+        prefs: { language: 'zh-CN', orchestratorMode: 'follow', showEffortBar: true },
+        catalog,
+        modelSelection: { instanceId: 'ag-2', model: 'claude-opus-5-5', options: [{ id: 'thought_level', value: 'medium' }] },
+        modelText: 'Claude Opus 5.5',
+        exhaustions: [],
+      };
+      host.update(baseState);
+      const pill = wrap.querySelector('[data-el="modelPicker"]');
+      const panel = wrap.querySelector('.dk-model-options');
+      panel.showPopover();
+
+      const activeAccts = panel.querySelectorAll('.dk-mp-acct-btn.is-active');
+      assert.equal(panel.querySelectorAll('.dk-mp-acct-btn').length, 2);
+      assert.equal(activeAccts.length, 1, 'only active account tab may have .is-active');
+      assert.equal(activeAccts[0].dataset.instId, 'ag-2');
+      const activeRows = panel.querySelectorAll('.dk-model-row.is-active');
+      assert.equal(activeRows.length, 1);
+      assert.equal(activeRows[0].dataset.modelSlug, 'claude-opus-5-5');
+
+      // Effort changes must send exact instanceId & update both slider state and pill label (never stuck on Med)
+      effortChoose('High');
+      assert.deepEqual(selectCalls.at(-1), ['ag-2', 'claude-opus-5-5', [{ id: 'thought_level', value: 'high' }]]);
+      assert.equal(effortRefreshes.at(-1).selected, 'High');
+      assert.equal(pill.querySelector('[data-mp="effort"]').textContent, 'High');
+
+      effortChoose('Low');
+      assert.deepEqual(selectCalls.at(-1), ['ag-2', 'claude-opus-5-5', [{ id: 'thought_level', value: 'low' }]]);
+      assert.equal(effortRefreshes.at(-1).selected, 'Low');
+      assert.equal(pill.querySelector('[data-mp="effort"]').textContent, 'Low');
+
+      // Same-state update while open preserves account & model DOM nodes without wiping
+      const acctContainer = panel.querySelector('.dk-mp-accounts');
+      const modelContainer = panel.querySelector('.dk-model-list');
+      const firstAcctRef = acctContainer.children[0];
+      const firstRowRef = modelContainer.children[0];
+      host.update({
+        ...baseState,
+        modelSelection: { instanceId: 'ag-2', model: 'claude-opus-5-5', options: [{ id: 'thought_level', value: 'low' }] },
+      });
+      assert.equal(acctContainer.children[0], firstAcctRef, 'unchanged open popup update must preserve account DOM nodes');
+      assert.equal(modelContainer.children[0], firstRowRef, 'unchanged open popup update must preserve model list DOM nodes');
+
+      // Clicking a model row calls onSelectModel with real instanceId
+      const neonRow = modelContainer.querySelector('[data-model-slug="gemini-4-neon"]');
+      neonRow.dispatchEvent({ type: 'click', target: neonRow });
+      assert.deepEqual(selectCalls.at(-1), ['ag-2', 'gemini-4-neon', null]);
+
+      // Toggling Orchestrator ON -> OFF uses real instanceId and restores non-orch model
+      orchToggle();
+      assert.deepEqual(selectCalls.at(-1), ['ag-2', 'gemini-pro-orchestrator-neon', null]);
+      orchToggle();
+      assert.deepEqual(selectCalls.at(-1), ['ag-2', 'gemini-4-neon', null]);
+
+      // Clicking another account tab switches instanceId cleanly
+      const acct1Btn = acctContainer.querySelector('[data-inst-id="ag-1"]');
+      acct1Btn.dispatchEvent({ type: 'click', target: acct1Btn });
+      assert.equal(selectCalls.at(-1)[0], 'ag-1');
+      assert.equal(selectCalls.at(-1)[2], null);
+      host.dispose();
+      assert.ok(bundle.code.includes('setStickyModelSelection') && bundle.code.includes('resolveDraftStoreActions'));
+      console.log('[PASS] Composer picker instanceId, effort tracking, Orchestrator toggle & DOM stability verified');
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.innerWidth = prevW;
+      globalThis.innerHeight = prevH;
+    }
   }
 } finally {
   rmSync(TMP_ROOT, { recursive: true, force: true });

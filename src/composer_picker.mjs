@@ -166,6 +166,15 @@ export function createT3ComposerPicker(deps) {
     return map[k] || id;
   }
 
+  function instIdOf(inst) {
+    return String(inst?.instanceId || inst?.id || '');
+  }
+
+  function elementFamilyOf(text = '') {
+    const m = String(text || '').match(/(?:^|[\s\-_(])(neon|carbon|argon|hydrogen)(?:$|[\s\-_)])/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+
   function createPickerHost(wrap, handlers) {
     const effects = effortEffects();
     const mt = motionThemes();
@@ -211,33 +220,105 @@ export function createT3ComposerPicker(deps) {
 
     let currentState = null;
     let activeInstanceId = '';
-    let hoveredModel = null;
     let lastNonOrchSlugByInst = new Map();
+    let lastPopupSig = '';
+    let lastAccountsSig = '';
+    let lastListSig = '';
     let effortBar = null;
     let orchControl = null;
 
     const currentOptionsMap = (modelSelection) => {
       const map = new Map();
-      for (const opt of modelSelection?.options || []) {
-        if (opt?.id) map.set(opt.id, opt.value);
+      const rawOpts = modelSelection?.options;
+      if (Array.isArray(rawOpts)) {
+        for (const opt of rawOpts) {
+          if (opt?.id && opt.value !== undefined && opt.value !== null) map.set(opt.id, opt.value);
+        }
+      } else if (rawOpts && typeof rawOpts === 'object') {
+        for (const [k, v] of Object.entries(rawOpts)) {
+          if (k && v !== undefined && v !== null) map.set(k, v);
+        }
       }
       return map;
     };
 
     const serializeOptions = (map) => [...map.entries()].map(([id, value]) => ({ id, value }));
 
+    const activeInstance = () => {
+      const instances = currentState?.catalog?.instances || [];
+      if (!instances.length) return null;
+      return instances.find(i => instIdOf(i) === activeInstanceId) ||
+        instances.find(i => instIdOf(i) === currentState?.modelSelection?.instanceId) ||
+        instances[0];
+    };
+
+    const findSelectedModelObj = (inst) => {
+      if (!inst?.models?.length) return null;
+      const slug = currentState?.modelSelection?.model;
+      return inst.models.find(m => m.slug === slug) ||
+        inst.models.find(m => m.isDefault) ||
+        inst.models[0];
+    };
+
+    const updatePillDisplay = () => {
+      if (!currentState) return;
+      const prefs = currentState.prefs || {};
+      const selInstId = currentState.modelSelection?.instanceId || '';
+      const instances = currentState.catalog?.instances || [];
+      const pillInst = instances.find(i => instIdOf(i) === selInstId) || activeInstance();
+      const curModel = findSelectedModelObj(pillInst);
+      const desc = findReasoningDescriptor(curModel);
+      const optMap = currentOptionsMap(currentState.modelSelection);
+      const rawEffort = optMap.get(desc?.id) || desc?.currentValue || desc?.options?.find(o => o.isDefault)?.id || '';
+      const hideEff = prefs.hideDefaultEffort && isDefaultOption(desc, rawEffort);
+      const effortStr = !hideEff && rawEffort ? formatEffortLabel(rawEffort) : '';
+
+      const dotEl = pill.querySelector('[data-mp="dot"]');
+      const nameEl = pill.querySelector('[data-mp="name"]');
+      const effEl = pill.querySelector('[data-mp="effort"]');
+      const acctEl = pill.querySelector('[data-mp="acct"]');
+      const displayName = curModel?.name || currentState?.modelText || 'Model';
+      if (dotEl) {
+        const dc = prefs.showModelDots !== false ? mt.dotColorFor(displayName) : '';
+        dotEl.hidden = !dc;
+        if (dc) dotEl.style.background = dc;
+      }
+      if (nameEl) nameEl.textContent = displayName;
+      if (effEl) {
+        effEl.hidden = !effortStr;
+        effEl.textContent = effortStr;
+      }
+      if (acctEl) {
+        const showAcct = !prefs.hideModelTags && instances.length > 1 && pillInst?.displayName;
+        acctEl.hidden = !showAcct;
+        if (showAcct) acctEl.textContent = pillInst.displayName;
+      }
+    };
+
     const commitModel = (instanceId, slug, optPatch = null) => {
-      const curSel = currentState?.modelSelection;
-      const sameInst = !curSel?.instanceId || curSel.instanceId === instanceId;
-      const optMap = sameInst ? currentOptionsMap(curSel) : new Map();
+      if (!instanceId || !slug) return;
       if (optPatch && typeof optPatch === 'object') {
+        const curSel = currentState?.modelSelection;
+        const sameInst = !curSel?.instanceId || curSel.instanceId === instanceId;
+        const optMap = sameInst ? currentOptionsMap(curSel) : new Map();
         for (const [k, v] of Object.entries(optPatch)) {
           if (v === undefined || v === null) optMap.delete(k);
           else optMap.set(k, v);
         }
+        const nextOpts = serializeOptions(optMap);
+        if (currentState) {
+          currentState = {
+            ...currentState,
+            modelSelection: { ...(currentState.modelSelection || {}), instanceId, model: slug, options: nextOpts },
+            modelText: slug,
+          };
+        }
+        handlers.onSelectModel(instanceId, slug, nextOpts);
+        updatePillDisplay();
+        if (panel.matches(':popover-open')) renderPopup(false);
+        return;
       }
-      const nextOpts = serializeOptions(optMap);
-      handlers.onSelectModel(instanceId, slug, nextOpts.length ? nextOpts : null);
+      handlers.onSelectModel(instanceId, slug, null);
     };
 
     const getVisibleModels = (inst, prefs) => {
@@ -248,44 +329,97 @@ export function createT3ComposerPicker(deps) {
       const hiddenSet = new Set(prefs.hiddenModels.map(s => String(s).toLowerCase()));
       const activeSlug = currentState?.modelSelection?.model || '';
       const filtered = all.filter(m =>
-        !hiddenSet.has(String(m.slug).toLowerCase()) &&
-        !hiddenSet.has(String(m.name).toLowerCase()) ||
+        (!hiddenSet.has(String(m.slug).toLowerCase()) &&
+        !hiddenSet.has(String(m.name).toLowerCase())) ||
         m.slug === activeSlug
       );
       return filtered.length ? filtered : all;
     };
 
-    const activeInstance = () => {
-      const instances = currentState?.catalog?.instances || [];
-      if (!instances.length) return null;
-      return instances.find(i => i.id === activeInstanceId) ||
-        instances.find(i => i.id === currentState?.modelSelection?.instanceId) ||
-        instances[0];
-    };
+    const syncEffortForTarget = (target) => {
+      if (!currentState) return;
+      const prefs = currentState.prefs || {};
+      const lang = prefs.settingsLanguage || prefs.language || 'en';
+      const isZhTw = lang === 'zh-TW';
+      const isZh = lang.startsWith('zh');
+      const inst = activeInstance();
+      const instId = instIdOf(inst);
+      const curSelModel = currentState.modelSelection?.model || '';
+      const optMap = currentOptionsMap(currentState.modelSelection);
 
-    const findSelectedModelObj = (inst) => {
-      if (!inst?.models?.length) return null;
-      const slug = currentState?.modelSelection?.model;
-      return inst.models.find(m => m.slug === slug) || inst.models[0];
+      const desc = findReasoningDescriptor(target);
+      const showBar = prefs.showEffortBar !== false && Boolean(desc);
+      effortBar.element.hidden = !showBar;
+      const rawCandidate = target?.slug === curSelModel ? optMap.get(desc?.id) : null;
+      const rawCurVal = (rawCandidate && desc?.options?.some(o => o.id === rawCandidate) ? rawCandidate : null) ||
+        desc?.currentValue ||
+        desc?.options?.find(o => o.isDefault)?.id || desc?.options?.[0]?.id || '';
+      const matchedOpt = desc?.options?.find(o => o.id === rawCurVal) || desc?.options?.[0];
+      if (showBar && desc) {
+        effortBar.refresh(
+          {
+            name: target.name || target.slug,
+            items: desc.options.map(o => ({ label: o.label || o.id, tier: formatEffortLabel(o.id) })),
+          },
+          matchedOpt?.label || matchedOpt?.id || '',
+          null,
+          isZhTw ? '思考強度' : isZh ? '思考强度' : 'Reasoning effort',
+          handlers.getEffortSettingsLabels?.(lang) || null
+        );
+        tiersEl.hidden = true;
+      } else if (desc && prefs.showEffortBar === false) {
+        tiersEl.hidden = false;
+        tiersEl.innerHTML = '';
+        for (const opt of desc.options) {
+          const tb = document.createElement('button');
+          tb.type = 'button';
+          tb.className = 'dk-mp-tier-btn' + (opt.id === rawCurVal ? ' is-active' : '');
+          tb.textContent = formatEffortLabel(opt.id);
+          tb.onclick = () => commitModel(instId, target.slug, { [desc.id]: opt.id });
+          tiersEl.appendChild(tb);
+        }
+      } else {
+        tiersEl.hidden = true;
+      }
     };
 
     const applyOrchToggle = () => {
       const inst = activeInstance();
-      if (!inst) return;
+      const instId = instIdOf(inst);
+      if (!inst || !instId) return;
       const orchModels = inst.models.filter(m => isOrchestratorSlug(m.slug));
       if (!orchModels.length) return;
+      const nonOrch = inst.models.filter(m => !isOrchestratorSlug(m.slug));
       const curModel = findSelectedModelObj(inst);
       const isOrch = isOrchestratorSlug(curModel?.slug);
+      const fam = elementFamilyOf((curModel?.slug || '') + ' ' + (curModel?.name || ''));
+      let targetObj = null;
       if (isOrch) {
-        const backSlug = lastNonOrchSlugByInst.get(inst.id) ||
-          inst.models.find(m => !isOrchestratorSlug(m.slug) && m.isDefault)?.slug ||
-          inst.models.find(m => !isOrchestratorSlug(m.slug))?.slug;
-        if (backSlug) commitModel(inst.id, backSlug);
+        const savedSlug = lastNonOrchSlugByInst.get(instId);
+        targetObj = (savedSlug && nonOrch.find(m => m.slug === savedSlug)) ||
+          (fam && nonOrch.find(m => elementFamilyOf(m.slug + ' ' + m.name) === fam)) ||
+          nonOrch.find(m => m.isDefault) ||
+          nonOrch[0];
       } else {
-        if (curModel?.slug) lastNonOrchSlugByInst.set(inst.id, curModel.slug);
-        const preferred = orchModels.find(m => /neon/i.test(m.slug)) || orchModels[0];
-        commitModel(inst.id, preferred.slug);
+        if (curModel?.slug) lastNonOrchSlugByInst.set(instId, curModel.slug);
+        targetObj = (fam && orchModels.find(m => elementFamilyOf(m.slug + ' ' + m.name) === fam)) ||
+          orchModels.find(m => /neon/i.test(m.slug)) ||
+          orchModels[0];
       }
+      if (!targetObj?.slug) return;
+      currentState = {
+        ...currentState,
+        modelSelection: {
+          ...(currentState.modelSelection || {}),
+          instanceId: instId,
+          model: targetObj.slug,
+          displayName: inst.displayName || instId,
+        },
+        modelText: targetObj.name || targetObj.slug,
+      };
+      commitModel(instId, targetObj.slug);
+      updatePillDisplay();
+      renderPopup(true);
     };
 
     orchControl = mountOrchestratorSwitch(
@@ -294,53 +428,83 @@ export function createT3ComposerPicker(deps) {
     );
     effortBar = mountEffortBar(effortLabel => {
       const inst = activeInstance();
-      const targetModel = hoveredModel || findSelectedModelObj(inst);
+      const instId = instIdOf(inst);
+      const targetModel = findSelectedModelObj(inst);
       const desc = findReasoningDescriptor(targetModel);
-      if (!inst || !targetModel || !desc) return;
+      if (!inst || !instId || !targetModel || !desc) return;
       const opt = desc.options.find(o => o.label === effortLabel || o.id === effortLabel);
       if (!opt) return;
-      commitModel(inst.id, targetModel.slug, { [desc.id]: opt.id });
+      commitModel(instId, targetModel.slug, { [desc.id]: opt.id });
     });
 
     panel.append(head, accountsRow, listEl, orchControl.element, effortBar.element, tiersEl, flagsEl);
     wrap.append(pill, panel);
     pill.popoverTargetElement = panel;
 
-    const renderPopup = () => {
+    // Delegated interactions survive structural updates cleanly without losing clicks
+    accountsRow.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const btn = ev.target.closest('.dk-mp-acct-btn');
+      const targetId = btn?.dataset?.instId || '';
+      if (!targetId) return;
+      const instances = currentState?.catalog?.instances || [];
+      const item = instances.find(i => instIdOf(i) === targetId);
+      if (!item) return;
+      activeInstanceId = targetId;
+      const target = item.models.find(m => m.slug === currentState?.modelSelection?.model) ||
+        item.models.find(m => m.isDefault) || item.models[0];
+      if (target) {
+        currentState = {
+          ...currentState,
+          modelSelection: {
+            ...(currentState.modelSelection || {}),
+            instanceId: targetId,
+            model: target.slug,
+            displayName: item.displayName || targetId,
+          },
+          modelText: target.name || target.slug,
+        };
+        commitModel(targetId, target.slug);
+        updatePillDisplay();
+      }
+      renderPopup(true);
+    });
+
+    listEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const row = ev.target.closest('.dk-model-row');
+      const slug = row?.dataset?.modelSlug || '';
+      if (!slug) return;
+      const inst = activeInstance();
+      const instId = instIdOf(inst);
+      const modelObj = inst?.models?.find(m => m.slug === slug);
+      if (!inst || !instId || !modelObj) return;
+      currentState = {
+        ...currentState,
+        modelSelection: {
+          ...(currentState.modelSelection || {}),
+          instanceId: instId,
+          model: modelObj.slug,
+          displayName: inst.displayName || instId,
+        },
+        modelText: modelObj.name || modelObj.slug,
+      };
+      commitModel(instId, modelObj.slug);
+      updatePillDisplay();
+      renderPopup(true);
+    });
+
+    const renderPopup = (force = false) => {
       if (!currentState) return;
       const prefs = currentState.prefs || {};
       const lang = prefs.settingsLanguage || prefs.language || 'en';
       const isZhTw = lang === 'zh-TW';
       const isZh = lang.startsWith('zh');
-      const titleEl = head.querySelector('[data-mp="title"]');
-      const nativeBtn = head.querySelector('[data-mp-act="native"]');
-      if (titleEl) titleEl.textContent = isZhTw ? '選擇模型' : isZh ? '选择模型' : 'Models';
-      if (nativeBtn) nativeBtn.textContent = isZhTw ? '退回原生' : isZh ? '退回原生' : 'Native';
 
       const instances = currentState.catalog?.instances || [];
       const inst = activeInstance();
-      if (inst) activeInstanceId = inst.id;
-
-      // Exhaustion map for cooldown warning badges
-      const cooldownByInst = new Set((currentState.exhaustions || []).map(e => e.instanceId));
-      accountsRow.hidden = instances.length <= 1;
-      accountsRow.innerHTML = '';
-      for (const item of instances) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'dk-mp-acct-btn' + (item.id === inst?.id ? ' is-active' : '');
-        const lbl = escapeHtml(item.displayName || item.id);
-        const cd = cooldownByInst.has(item.id) ? '<span class="dk-mp-acct-cd" title="Quota cooldown">⏳</span>' : '';
-        btn.innerHTML = `<span>${lbl}</span>${cd}`;
-        btn.onclick = () => {
-          activeInstanceId = item.id;
-          const target = item.models.find(m => m.slug === currentState?.modelSelection?.model) ||
-            item.models.find(m => m.isDefault) || item.models[0];
-          if (target) commitModel(item.id, target.slug);
-          renderPopup();
-        };
-        accountsRow.appendChild(btn);
-      }
+      const instId = instIdOf(inst);
+      if (instId) activeInstanceId = instId;
 
       const curSelModel = currentState.modelSelection?.model || '';
       const curSelInst = currentState.modelSelection?.instanceId || '';
@@ -349,39 +513,79 @@ export function createT3ComposerPicker(deps) {
       const nonOrch = visible.filter(m => !isOrchestratorSlug(m.slug));
       const curModel = findSelectedModelObj(inst);
       const isOrchActive = Boolean(curModel && isOrchestratorSlug(curModel.slug));
-      if (curModel && !isOrchActive) lastNonOrchSlugByInst.set(inst.id, curModel.slug);
+      if (curModel && !isOrchActive && instId) lastNonOrchSlugByInst.set(instId, curModel.slug);
 
-      // Remember current selection options
-      const optMap = currentOptionsMap(currentState.modelSelection);
-
-      listEl.innerHTML = '';
       const renderModels = prefs.orchestratorMode === 'custom3d' || prefs.orchestratorMode === 'dock'
         ? (nonOrch.length ? nonOrch : visible)
         : visible;
-      if (!renderModels.length) {
-        listEl.innerHTML = `<div class="dk-model-empty">${isZh ? '无可用模型' : 'No models available'}</div>`;
-      } else {
-        for (const m of renderModels) {
-          const isActive = curSelInst === inst.id && curSelModel === m.slug;
-          const row = document.createElement('button');
-          row.type = 'button';
-          row.className = 'dk-model-row' + (isActive ? ' is-active' : '');
-          const dotColor = prefs.showModelDots !== false ? mt.dotColorFor(m.name || m.slug) : '';
-          const dotHtml = dotColor ? `<span class="dk-mp-dot" style="background:${dotColor}"></span>` : '';
-          const tagText = m.isLegacy ? 'Legacy' : isOrchestratorSlug(m.slug) ? 'Orch' : '';
-          const tagHidden = prefs.hideModelTags || !tagText ? ' hidden' : '';
-          row.innerHTML =
-            dotHtml +
-            `<span class="dk-model-row-name">${escapeHtml(m.name || m.slug)}</span>` +
-            `<span class="dk-model-row-tag"${tagHidden}>${escapeHtml(tagText)}</span>` +
-            SVG_CHECK;
-          row.onmouseenter = () => { hoveredModel = m; syncEffort(m); };
-          row.onclick = () => {
-            hoveredModel = m;
-            commitModel(inst.id, m.slug);
-          };
-          listEl.appendChild(row);
+
+      const cooldownByInst = new Set((currentState.exhaustions || []).map(e => e.instanceId));
+      const acctsSig = instances.map(item => {
+        const iid = instIdOf(item);
+        return iid + ':' + (item.displayName || '') + ':' + (cooldownByInst.has(iid) ? 'cd' : '') + ':' + (iid === instId ? '1' : '0');
+      }).join('|');
+      const modelsSig = renderModels.map(m => m.slug + ':' + (m.name || '') + ':' + (m.isLegacy ? 'L' : '') + ':' + (curSelInst === instId && curSelModel === m.slug ? '1' : '0')).join('|');
+      const optsSig = JSON.stringify(currentState.modelSelection?.options || []);
+      const flagsSig = JSON.stringify(curModel?.boolOptions || []);
+      const sig = [
+        lang, instId, curSelInst, curSelModel, optsSig, acctsSig, modelsSig,
+        prefs.orchestratorMode || '', prefs.showModelDots !== false ? '1' : '0',
+        prefs.hideModelTags ? '1' : '0', prefs.showEffortBar !== false ? '1' : '0', flagsSig,
+      ].join('||');
+
+      if (!force && sig === lastPopupSig) return;
+      lastPopupSig = sig;
+
+      const titleEl = head.querySelector('[data-mp="title"]');
+      const nativeBtn = head.querySelector('[data-mp-act="native"]');
+      if (titleEl) titleEl.textContent = isZhTw ? '選擇模型' : isZh ? '选择模型' : 'Models';
+      if (nativeBtn) nativeBtn.textContent = isZhTw ? '退回原生' : isZh ? '退回原生' : 'Native';
+
+      accountsRow.hidden = instances.length <= 1;
+      if (acctsSig !== lastAccountsSig) {
+        lastAccountsSig = acctsSig;
+        const prevAcctScroll = accountsRow.scrollLeft;
+        accountsRow.innerHTML = '';
+        for (const item of instances) {
+          const itemId = instIdOf(item);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.instId = itemId;
+          btn.className = 'dk-mp-acct-btn' + (itemId === instId ? ' is-active' : '');
+          const lbl = escapeHtml(item.displayName || itemId);
+          const cd = cooldownByInst.has(itemId) ? '<span class="dk-mp-acct-cd" title="Quota cooldown">⏳</span>' : '';
+          btn.innerHTML = `<span>${lbl}</span>${cd}`;
+          accountsRow.appendChild(btn);
         }
+        accountsRow.scrollLeft = prevAcctScroll;
+      }
+
+      if (modelsSig !== lastListSig) {
+        lastListSig = modelsSig;
+        const prevListScroll = listEl.scrollTop;
+        listEl.innerHTML = '';
+        if (!renderModels.length) {
+          listEl.innerHTML = `<div class="dk-model-empty">${isZh ? '无可用模型' : 'No models available'}</div>`;
+        } else {
+          for (const m of renderModels) {
+            const isActive = curSelInst === instId && curSelModel === m.slug;
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.dataset.modelSlug = m.slug;
+            row.className = 'dk-model-row' + (isActive ? ' is-active' : '');
+            const dotColor = prefs.showModelDots !== false ? mt.dotColorFor(m.name || m.slug) : '';
+            const dotHtml = dotColor ? `<span class="dk-mp-dot" style="background:${dotColor}"></span>` : '';
+            const tagText = m.isLegacy ? 'Legacy' : isOrchestratorSlug(m.slug) ? 'Orch' : '';
+            const tagHidden = prefs.hideModelTags || !tagText ? ' hidden' : '';
+            row.innerHTML =
+              dotHtml +
+              `<span class="dk-model-row-name">${escapeHtml(m.name || m.slug)}</span>` +
+              `<span class="dk-model-row-tag"${tagHidden}>${escapeHtml(tagText)}</span>` +
+              SVG_CHECK;
+            listEl.appendChild(row);
+          }
+        }
+        listEl.scrollTop = prevListScroll;
       }
 
       // Orchestrator Switch parity when account offers Orchestrator variants
@@ -394,44 +598,10 @@ export function createT3ComposerPicker(deps) {
         modelName: (isOrchActive ? curModel?.name : orchModels[0]?.name) || 'Orchestrator',
       });
 
-      const syncEffort = (target) => {
-        const desc = findReasoningDescriptor(target);
-        const showBar = prefs.showEffortBar !== false && Boolean(desc);
-        effortBar.element.hidden = !showBar;
-        const rawCurVal = (target?.slug === curSelModel ? optMap.get(desc?.id) : null) || desc?.currentValue ||
-          desc?.options?.find(o => o.isDefault)?.id || desc?.options?.[0]?.id || '';
-        const matchedOpt = desc?.options?.find(o => o.id === rawCurVal) || desc?.options?.[0];
-        if (showBar && desc) {
-          effortBar.refresh(
-            {
-              name: target.name || target.slug,
-              items: desc.options.map(o => ({ label: o.label || o.id, tier: formatEffortLabel(o.id) })),
-            },
-            matchedOpt?.label || matchedOpt?.id || '',
-            null,
-            isZhTw ? '思考強度' : isZh ? '思考强度' : 'Reasoning effort',
-            handlers.getEffortSettingsLabels?.(lang) || null
-          );
-          tiersEl.hidden = true;
-        } else if (desc && prefs.showEffortBar === false) {
-          tiersEl.hidden = false;
-          tiersEl.innerHTML = '';
-          for (const opt of desc.options) {
-            const tb = document.createElement('button');
-            tb.type = 'button';
-            tb.className = 'dk-mp-tier-btn' + (opt.id === rawCurVal ? ' is-active' : '');
-            tb.textContent = formatEffortLabel(opt.id);
-            tb.onclick = () => commitModel(inst.id, target.slug, { [desc.id]: opt.id });
-            tiersEl.appendChild(tb);
-          }
-        } else {
-          tiersEl.hidden = true;
-        }
-      };
-
-      syncEffort(hoveredModel && visible.some(x => x.slug === hoveredModel.slug) ? hoveredModel : curModel);
+      syncEffortForTarget(curModel);
 
       // Boolean flags (e.g. Claude Fast Mode / Ultracode)
+      const optMap = currentOptionsMap(currentState.modelSelection);
       const boolFlags = Array.isArray(curModel?.boolOptions) ? curModel.boolOptions : [];
       flagsEl.hidden = boolFlags.length === 0;
       flagsEl.innerHTML = '';
@@ -441,12 +611,16 @@ export function createT3ComposerPicker(deps) {
         fb.type = 'button';
         fb.className = 'dk-mp-flag' + (on ? ' is-on' : '');
         fb.textContent = fl.label || fl.id;
-        fb.onclick = () => commitModel(inst.id, curModel.slug, { [fl.id]: !on });
+        fb.onclick = (ev) => {
+          ev.stopPropagation();
+          commitModel(instId, curModel.slug, { [fl.id]: !on });
+        };
         flagsEl.appendChild(fb);
       }
     };
 
-    head.querySelector('[data-mp-act="native"]')?.addEventListener('click', () => {
+    head.querySelector('[data-mp-act="native"]')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       try { panel.hidePopover(); } catch {}
       handlers.onCommitPref?.({ modelEffortPicker: false });
     });
@@ -454,14 +628,11 @@ export function createT3ComposerPicker(deps) {
     pill.addEventListener('contextmenu', ev => {
       ev.preventDefault();
       ev.stopPropagation();
-      const prefs = currentState?.prefs || {};
-      const lang = prefs.settingsLanguage || prefs.language || 'en';
       effortBar?.openSettings?.(ev.clientX, ev.clientY, pill, 'slider');
       if (effortBar?.element && !panel.matches(':popover-open')) {
         panel.showPopover();
-        renderPopup();
+        renderPopup(true);
       }
-      void lang;
     });
 
     panel.addEventListener('beforetoggle', ev => {
@@ -469,8 +640,9 @@ export function createT3ComposerPicker(deps) {
       pill.setAttribute('aria-expanded', String(open));
       pill.dataset.open = String(open);
       if (open) {
-        hoveredModel = null;
-        renderPopup();
+        activeInstanceId = currentState?.modelSelection?.instanceId || '';
+        lastPopupSig = '';
+        renderPopup(true);
         const rect = pill.getBoundingClientRect();
         const estW = Math.min(308, innerWidth - 16);
         panel.style.left = Math.round(Math.max(8, Math.min(rect.left, innerWidth - estW - 8))) + 'px';
@@ -484,36 +656,11 @@ export function createT3ComposerPicker(deps) {
     return {
       update(nextState) {
         currentState = nextState;
-        const prefs = nextState?.prefs || {};
-        const inst = activeInstance();
-        const curModel = findSelectedModelObj(inst);
-        const desc = findReasoningDescriptor(curModel);
-        const optMap = currentOptionsMap(nextState?.modelSelection);
-        const rawEffort = optMap.get(desc?.id) || desc?.currentValue || desc?.options?.find(o => o.isDefault)?.id || '';
-        const hideEff = prefs.hideDefaultEffort && isDefaultOption(desc, rawEffort);
-        const effortStr = !hideEff && rawEffort ? formatEffortLabel(rawEffort) : '';
-
-        const dotEl = pill.querySelector('[data-mp="dot"]');
-        const nameEl = pill.querySelector('[data-mp="name"]');
-        const effEl = pill.querySelector('[data-mp="effort"]');
-        const acctEl = pill.querySelector('[data-mp="acct"]');
-        const displayName = curModel?.name || nextState?.modelText || 'Model';
-        if (dotEl) {
-          const dc = prefs.showModelDots !== false ? mt.dotColorFor(displayName) : '';
-          dotEl.hidden = !dc;
-          if (dc) dotEl.style.background = dc;
+        if (!panel.matches(':popover-open')) {
+          activeInstanceId = nextState?.modelSelection?.instanceId || '';
         }
-        if (nameEl) nameEl.textContent = displayName;
-        if (effEl) {
-          effEl.hidden = !effortStr;
-          effEl.textContent = effortStr;
-        }
-        if (acctEl) {
-          const showAcct = !prefs.hideModelTags && (nextState?.catalog?.instances?.length || 0) > 1 && inst?.displayName;
-          acctEl.hidden = !showAcct;
-          if (showAcct) acctEl.textContent = inst.displayName;
-        }
-        if (panel.matches(':popover-open')) renderPopup();
+        updatePillDisplay();
+        if (panel.matches(':popover-open')) renderPopup(false);
       },
       dispose() {
         try { if (panel.matches(':popover-open')) panel.hidePopover(); } catch {}

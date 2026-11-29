@@ -10,7 +10,7 @@ import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 import { createTurnPresentation } from './turn_ui.mjs';
 
-export const UI_VERSION = 19;
+export const UI_VERSION = 20;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -788,6 +788,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     let latestPayload = null;
     let latestCatalog = null;
     let liveModelSelectFn = null;
+    let lastPrimaryDraftTarget = null;
+    let lastPrimaryDraftOptChange = null;
+    let lastPrimaryAnchor = null;
+    let cachedDraftStoreActions = null;
 
     // Right sidebar state
     let rightHostEl = null;
@@ -867,9 +871,12 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       let isSendBusy = false;
       let hasProviderStatuses = false;
       let foundStatuses = null;
+      let composerModelOptions = null;
+      let draftTarget = null;
+      let onDraftModelOptionsChange = null;
       let crossedSideBoundary = false;
+      const anchor = qFirst(controls, ADAPTER.selectors.modelTrigger) || controls?.querySelector('button') || footer;
       try {
-        const anchor = controls?.querySelector('button') || footer;
         const fk = anchor && Object.keys(anchor).find(k => k.startsWith('__reactFiber$'));
         for (let f = fk && anchor[fk], d = 0; f && d < 60; f = f.return, d++) {
           const p = f.memoizedProps;
@@ -883,6 +890,18 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
           if (!p || typeof p !== 'object') continue;
           if (!crossedSideBoundary && p.isSendBusy === true) isSendBusy = true;
+          if (!crossedSideBoundary && !composerModelOptions && p.composerModelOptions && typeof p.composerModelOptions === 'object') {
+            composerModelOptions = p.composerModelOptions;
+          }
+          if (!crossedSideBoundary && !draftTarget) {
+            if (p.routeKind === 'draft' && p.draftId) draftTarget = p.draftId;
+            else if (p.routeThreadRef && typeof p.routeThreadRef === 'object') draftTarget = p.routeThreadRef;
+            else if (p.draftId) draftTarget = p.draftId;
+            else if (p.composerDraftTarget !== undefined && p.composerDraftTarget !== null) draftTarget = p.composerDraftTarget;
+          }
+          if (!crossedSideBoundary && !onDraftModelOptionsChange && typeof p.effortColumn?.props?.traits?.onDraftModelOptionsChange === 'function') {
+            onDraftModelOptionsChange = p.effortColumn.props.traits.onDraftModelOptionsChange;
+          }
           if (!crossedSideBoundary && !fiberThreadId) {
             const directTid = pickFiberProp(p, ADAPTER.fiber.threadId);
             if (isValidThreadId(directTid)) {
@@ -942,8 +961,25 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
                 })),
             };
           }
-          if (fiberThreadId && modelSelection && catalog && selectFn && compactFn) break;
+          if (fiberThreadId && modelSelection && catalog && selectFn && compactFn && draftTarget) break;
           if (crossedSideBoundary && catalog && modelSelection?.displayName && modelSelection?.driver) break;
+        }
+        if (modelSelection && composerModelOptions) {
+          const optsForInst = composerModelOptions[modelSelection.instanceId];
+          const hasComposerOpts = Array.isArray(optsForInst)
+            ? optsForInst.length > 0
+            : Boolean(optsForInst && Object.keys(optsForInst).length > 0);
+          if (hasComposerOpts) {
+            modelSelection = { ...modelSelection, options: optsForInst };
+          }
+        }
+        if (catalog && modelSelection?.options) {
+          const selHasOpts = Array.isArray(modelSelection.options)
+            ? modelSelection.options.length > 0
+            : Boolean(Object.keys(modelSelection.options).length > 0);
+          if (selHasOpts) {
+            catalog = { ...catalog, activeOptions: modelSelection.options };
+          }
         }
         if (modelSelection && foundStatuses && (!modelSelection.displayName || !modelSelection.driver)) {
           const st = foundStatuses.find(s => s?.instanceId === modelSelection.instanceId);
@@ -953,7 +989,78 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
         }
       } catch {}
-      return { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy, hasProviderStatuses };
+      return { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy, hasProviderStatuses, draftTarget, onDraftModelOptionsChange, anchor };
+    }
+
+    function resolveDraftStoreActions(anchor) {
+      if (cachedDraftStoreActions?.setModelSelection && cachedDraftStoreActions?.setStickyModelSelection) {
+        return cachedDraftStoreActions;
+      }
+      const start = anchor || lastPrimaryAnchor || qFirst(document, ADAPTER.selectors.composerFooter);
+      let setModelSelection = null;
+      let setStickyModelSelection = null;
+      try {
+        const fk = start && Object.keys(start).find(k => k.startsWith('__reactFiber$'));
+        for (let f = fk && start[fk], d = 0; f && d < 70; f = f.return, d++) {
+          let st = f.memoizedState;
+          let hi = 0;
+          while (st && hi < 2000) {
+            const ms = st.memoizedState;
+            if (typeof ms === 'function') {
+              const src = String(ms);
+              if (!setModelSelection && src.includes('modelSelectionByProvider') && src.includes('replaceOptions')) {
+                setModelSelection = ms;
+              } else if (!setStickyModelSelection && src.includes('stickyModelSelectionByProvider') && src.includes('stickyActiveProvider')) {
+                setStickyModelSelection = ms;
+              }
+              if (setModelSelection && setStickyModelSelection) break;
+            }
+            st = st.next;
+            hi++;
+          }
+          if (setModelSelection && setStickyModelSelection) break;
+        }
+      } catch {}
+      if (setModelSelection || setStickyModelSelection) {
+        cachedDraftStoreActions = { setModelSelection, setStickyModelSelection };
+      }
+      return cachedDraftStoreActions || { setModelSelection: null, setStickyModelSelection: null };
+    }
+
+    function applyModelChange(targetMeta, instanceId, modelSlug, options) {
+      if (!instanceId || !modelSlug) return;
+      const fn = targetMeta?.selectFn || liveModelSelectFn;
+      const curSel = targetMeta?.modelSelection || (latestCatalog ? {
+        instanceId: latestCatalog.activeInstanceId,
+        model: latestCatalog.activeModel,
+      } : null);
+      const changedPair = !curSel || curSel.instanceId !== instanceId || curSel.model !== modelSlug;
+      if (options === null || options === undefined) {
+        if (typeof fn === 'function') {
+          try { fn(instanceId, modelSlug, { focusComposer: false }); } catch {}
+        }
+        return;
+      }
+      if (changedPair && typeof fn === 'function') {
+        try { fn(instanceId, modelSlug, { focusComposer: false }); } catch {}
+      }
+      if (Array.isArray(options)) {
+        const { setModelSelection, setStickyModelSelection } = resolveDraftStoreActions(targetMeta?.anchor);
+        const selPayload = options.length > 0
+          ? { instanceId, model: modelSlug, options }
+          : { instanceId, model: modelSlug };
+        const dt = targetMeta?.draftTarget || lastPrimaryDraftTarget;
+        if (dt && typeof setModelSelection === 'function') {
+          try { setModelSelection(dt, selPayload, { explicit: true, replaceOptions: true }); } catch {}
+        }
+        if (typeof setStickyModelSelection === 'function') {
+          try { setStickyModelSelection(selPayload); } catch {}
+        }
+        const optChange = targetMeta?.onDraftModelOptionsChange || lastPrimaryDraftOptChange;
+        if (typeof optChange === 'function') {
+          try { optChange(); } catch {}
+        }
+      }
     }
 
     function readNativeLimits(anchor) {
@@ -1012,11 +1119,20 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (!footer || seenControls.has(controls)) continue;
         seenControls.add(controls);
 
-        const { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy } = readFiberInfo(controls, footer, sidePane);
+        const { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy, draftTarget, onDraftModelOptionsChange, anchor } = readFiberInfo(controls, footer, sidePane);
         if (!isSidePane && catalog) latestCatalog = catalog;
         else if (!latestCatalog && catalog) latestCatalog = catalog;
         if (!isSidePane && selectFn) liveModelSelectFn = selectFn;
         else if (!liveModelSelectFn && selectFn) liveModelSelectFn = selectFn;
+        if (!isSidePane) {
+          if (draftTarget) lastPrimaryDraftTarget = draftTarget;
+          if (onDraftModelOptionsChange) lastPrimaryDraftOptChange = onDraftModelOptionsChange;
+          if (anchor) lastPrimaryAnchor = anchor;
+        } else {
+          if (!lastPrimaryDraftTarget && draftTarget) lastPrimaryDraftTarget = draftTarget;
+          if (!lastPrimaryDraftOptChange && onDraftModelOptionsChange) lastPrimaryDraftOptChange = onDraftModelOptionsChange;
+          if (!lastPrimaryAnchor && anchor) lastPrimaryAnchor = anchor;
+        }
 
         const sideAttrTid = sidePane?.getAttribute('data-side-chat-pane') || '';
         const threadId = fiberThreadId || (isValidThreadId(sideAttrTid) ? sideAttrTid.trim() : (!isSidePane ? extractRouteThreadId() : ''));
@@ -1037,6 +1153,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           compactFn,
           canCompact,
           isSendBusy,
+          selectFn,
+          draftTarget,
+          onDraftModelOptionsChange,
+          anchor,
         });
       }
       return out;
@@ -1301,10 +1421,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       // Enhanced Composer Model Capsule + Effort Slider + Orchestrator 3D Switch
       const mpWrap = strip.querySelector('[data-el="mpWrap"]');
       const activeCatalog = targetMeta?.catalog || latestCatalog;
+      const selectFnForSlot = targetMeta?.selectFn || liveModelSelectFn;
       const canEnhancePicker = Boolean(
         prefs.modelEffortPicker !== false &&
         activeCatalog?.instances?.length &&
-        typeof liveModelSelectFn === 'function'
+        typeof selectFnForSlot === 'function'
       );
       if (targetMeta?.controls) {
         const footerScope = targetMeta.footer || targetMeta.controls;
@@ -1331,17 +1452,16 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             });
             strip._modelPickerHost = factory.createPickerHost(mpWrap, {
               onSelectModel(instanceId, modelSlug, options) {
-                if (typeof liveModelSelectFn !== 'function') return;
-                try {
-                  if (options) liveModelSelectFn(instanceId, modelSlug, { focusComposer: false, modelOptions: options });
-                  else liveModelSelectFn(instanceId, modelSlug, { focusComposer: false });
-                } catch {}
+                applyModelChange(strip._lastTargetMeta, instanceId, modelSlug, options);
               },
               onCommitPref(patch) {
-                if (!patch || typeof patch !== 'object') return;
-                currentPrefs = { ...currentPrefs, ...patch };
-                pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
-                if (latestPayload) mountAndRenderBottom(latestPayload);
+                commitPrefsFromUi(patch);
+                if (patch && typeof patch === 'object' && currentBridgePort > 0) {
+                  fetch('http://127.0.0.1:' + currentBridgePort + '/api/settings', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(patch),
+                  }).catch(() => {});
+                }
               },
             });
           }
@@ -1569,11 +1689,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         sidebarInstance = globalThis.__t3CapsuleSidebar.mount(shadow, {
           onSaveSettings: commitPrefsFromUi,
           onSelectModel(instanceId, modelSlug, options) {
-            if (typeof liveModelSelectFn !== 'function') return;
-            try {
-              if (options) liveModelSelectFn(instanceId, modelSlug, { focusComposer: false, modelOptions: options });
-              else liveModelSelectFn(instanceId, modelSlug, { focusComposer: false });
-            } catch {}
+            applyModelChange(null, instanceId, modelSlug, options);
           },
           onViewChange(v) {
             currentRightView = v;
@@ -2185,6 +2301,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (pauseTimer) clearTimeout(pauseTimer);
         window.removeEventListener('resize', scheduleCheckLayout);
         unmountAll();
+        cachedDraftStoreActions = null;
         document.getElementById('t3-capsule-native-layout')?.remove();
         if (window.__t3CapsuleCommitFx) delete window.__t3CapsuleCommitFx;
         if (globalThis.__t3CapsuleDeck?.owner === OWNER) delete globalThis.__t3CapsuleDeck;

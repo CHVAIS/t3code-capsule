@@ -1666,13 +1666,16 @@ export function createUpstreamEffort() {
       if (!motionSettled(m, params)) {
         startFrames();
       } else {
-        m.x = clamp01(m.target);
         m.v = 0;
         m.a = 0;
         if (!dragging) {
           snapIndex = null;
         }
-        applyVisualPct(snap, m.x, currentShownIndex(snap));
+        var settledSnap = readSeatSnapshot();
+        var finalIdx = currentShownIndex(settledSnap);
+        m.target = pctFromIndex(finalIdx, settledSnap.count);
+        m.x = m.target;
+        applyVisualPct(settledSnap, m.x, finalIdx);
       }
     }
 

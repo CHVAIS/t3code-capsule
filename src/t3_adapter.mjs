@@ -16,13 +16,13 @@ export const T3_DOM_SELECTORS = Object.freeze({
   rightPanelSurface: ['[data-right-panel-surface-content="true"]'],
   conversationArea: ['[data-workspace-area="conversation"]'],
   topbarControls: ['[data-panel-layout-controls="true"]', '[data-workspace-titlebar-controls="true"]'],
-  modelTrigger: ['button[class*="model-trigger"]', 'button'],
+  modelTrigger: ['button[data-chat-provider-model-picker="true"]', 'button[class*="model-trigger"]', 'button'],
 });
 
 export const T3_FIBER_PROPS = Object.freeze({
   threadId: ['activeThreadId', 'threadId'],
   threadRef: ['routeThreadRef', 'composerDraftTarget', 'threadRef', 'activeThread'],
-  modelSelection: ['activeThreadModelSelection', 'reportedModelSelection', 'activeProjectDefaultModelSelection'],
+  modelSelection: ['selectedModelSelection', 'activeThreadModelSelection', 'reportedModelSelection', 'activeProjectDefaultModelSelection'],
   modelSelectFn: ['onProviderModelSelect'],
   compactFn: ['onCompactContext'],
   providerStatuses: ['providerStatuses'],
