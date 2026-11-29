@@ -1,0 +1,15 @@
+{
+  "agyCapsule": {
+    "repo": "Lumidarin/agy-capsule",
+    "branch": "main",
+    "syncedTag": "v1.5.4",
+    "syncedSha": "97eeefad6c49bddd19c82107d904284cec0dc683",
+    "syncedDate": "2026-11-27T19:58:41Z"
+  },
+  "effortSlider": {
+    "repo": "LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider",
+    "branch": "main",
+    "syncedSha": "c45c3fccaba43d238bce22d5023d7233e4be5ec1",
+    "note": "Core Canvas FX slider and motion themes vendored via agy-capsule; IDE-only packaging commits tracked separately"
+  }
+}

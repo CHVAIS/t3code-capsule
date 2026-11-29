@@ -1,11 +1,21 @@
 import { runDoctor } from '../src/doctor.mjs';
+import { checkUpstream } from './check-upstream.mjs';
+import { runLiveSmoke } from './smoke-live.mjs';
 
 const wantJson = process.argv.includes('--json');
+const wantLiveSmoke = process.argv.includes('--live-smoke');
+const wantCheckUpstream = process.argv.includes('--check-upstream');
 const report = await runDoctor();
+const liveSmoke = wantLiveSmoke ? await runLiveSmoke() : null;
+const upstream = wantCheckUpstream ? await checkUpstream() : null;
+const allOk = Boolean(report.ok && (!liveSmoke || liveSmoke.ok));
 
 if (wantJson) {
-  console.log(JSON.stringify(report, null, 2));
-  process.exit(report.ok ? 0 : 1);
+  const out = { ...report, ok: allOk };
+  if (liveSmoke) out.liveSmoke = liveSmoke;
+  if (upstream) out.upstream = upstream;
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(allOk ? 0 : 1);
 }
 
 const badge = status => (status === 'ok' ? '[OK]  ' : status === 'warn' ? '[WARN]' : '[FAIL]');
@@ -40,7 +50,7 @@ if (sqlite.missing?.length) {
 if (domFiber) {
   const domState = domFiber.ok !== false ? 'ok' : 'fail';
   console.log(
-    `${badge(domState)} DOM & Fiber: attached=${Boolean(domFiber.attached)}, version=${domFiber.version ?? 'n/a'}, composers=${domFiber.composerCount ?? 0}, rightPanel=${domFiber.rightPanelMode || 'unknown'}`
+    `${badge(domState)} DOM & Fiber: attached=${Boolean(domFiber.attached)}, version=${domFiber.version ?? 'n/a'}, composers=${domFiber.composerCount ?? 0}, rightPanel=${domFiber.rightPanelMode || 'unknown'}, effortContract=${domFiber.effortContractOk === false ? 'fail' : 'ok'}`
   );
   if (domFiber.ok === false) {
     console.log(`         Details: ${JSON.stringify(domFiber)}`);
@@ -56,4 +66,24 @@ if (bridgeQuota) {
   );
 }
 
-process.exit(report.ok ? 0 : 1);
+if (liveSmoke) {
+  const smokeState = liveSmoke.ok ? 'ok' : 'fail';
+  console.log(
+    `${badge(smokeState)} Live Smoke: ok=${Boolean(liveSmoke.ok)}, effort=${liveSmoke.effortRoundTrip || liveSmoke.reason || 'n/a'}`
+  );
+  if (!liveSmoke.ok) {
+    console.log(`         Details: ${JSON.stringify(liveSmoke)}`);
+  }
+}
+
+if (upstream) {
+  const upState = upstream.ok && upstream.upToDate ? 'ok' : 'warn';
+  const upDesc = !upstream.ok
+    ? `error=${upstream.error}`
+    : upstream.upToDate
+      ? `up-to-date (${upstream.syncedTag || upstream.syncedSha?.slice(0, 7)})`
+      : `behind by ${upstream.aheadBy} commit(s) (synced=${upstream.syncedTag || upstream.syncedSha?.slice(0, 7)}, latest=${upstream.latestTag || upstream.latestSha?.slice(0, 7)})`;
+  console.log(`${badge(upState)} Upstream (${upstream.repo || 'Lumidarin/agy-capsule'}): ${upDesc}`);
+}
+
+process.exit(allOk ? 0 : 1);

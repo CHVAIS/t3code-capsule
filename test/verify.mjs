@@ -31,7 +31,15 @@ import {
   normalizeFromHttp,
   toT3HttpQuotaResponse,
 } from '../src/quota.mjs';
-import { readAsarPackageVersion, resolveT3SqliteTables } from '../src/t3_adapter.mjs';
+import {
+  T3_DOM_SELECTORS,
+  T3_DRAFT_STORE_MATCHERS,
+  T3_FIBER_PROPS,
+  buildNativeModelBubbleCss,
+  readAsarPackageVersion,
+  resolveT3SqliteTables,
+} from '../src/t3_adapter.mjs';
+import { checkUpstream } from '../scripts/check-upstream.mjs';
 import { classifyModelPool, inspectThread, readLatestT3TurnError, resolveThreadMapping } from '../src/telemetry.mjs';
 import { createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
 
@@ -816,9 +824,24 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 20);
-  assert.equal(bundle.version, 20);
+  assert.equal(UI_VERSION, 21);
+  assert.equal(bundle.version, 21);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
+  assert.ok(
+    T3_DOM_SELECTORS.modelTriggerIcon?.length > 0 &&
+    T3_FIBER_PROPS.draftModelOptionsChangePaths?.length > 0 &&
+    T3_DRAFT_STORE_MATCHERS.setModelSelection?.length > 0 &&
+    buildNativeModelBubbleCss().includes('[data-t3-hide-tags="true"]'),
+    't3_adapter.mjs must centralize DOM, Fiber, and Store contract matchers'
+  );
+  assert.ok(
+    bundle.code.includes('storeMatchers') &&
+    bundle.code.includes('effortContractOk') &&
+    bundle.code.includes('setVisible') &&
+    bundle.code.includes('visibilitychange') &&
+    bundle.code.includes('healthF3'),
+    'Runtime bundle must include contract diagnostics, sidebar visibility pause, and healthF3/F4 strings'
+  );
   assert.ok(bundle.code.includes('grpError') && bundle.code.includes('createT3ComposerPicker') && bundle.code.includes('mountOrchestratorSwitch') && bundle.code.includes('t3-capsule-native-layout') && bundle.code.includes("querySelectorAll('#t3-capsule-topbar-toggle')") && bundle.code.includes("querySelectorAll('#t3-capsule-right-dock')"),
     'Runtime bundle must include full agy-capsule v1.5.4 parity modules and topbar/dock deduplication');
   assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
@@ -1358,6 +1381,25 @@ try {
       acct1Btn.dispatchEvent({ type: 'click', target: acct1Btn });
       assert.equal(selectCalls.at(-1)[0], 'ag-1');
       assert.equal(selectCalls.at(-1)[2], null);
+
+      // Degraded effort-sync banner shows when canWriteOptions === false on a reasoning model, hides when true
+      const degradedBanner = panel.querySelector('.dk-mp-degraded');
+      assert.ok(degradedBanner, 'degraded banner element must exist in model picker panel');
+      assert.equal(degradedBanner.hidden, true);
+      host.update({
+        ...baseState,
+        modelSelection: { instanceId: 'ag-2', model: 'claude-opus-5-5', options: [{ id: 'thought_level', value: 'medium' }] },
+        canWriteOptions: false,
+      });
+      assert.equal(degradedBanner.hidden, false, 'degraded banner must appear when canWriteOptions is false');
+      assert.ok(degradedBanner.textContent.length > 5);
+      host.update({
+        ...baseState,
+        modelSelection: { instanceId: 'ag-2', model: 'claude-opus-5-5', options: [{ id: 'thought_level', value: 'medium' }] },
+        canWriteOptions: true,
+      });
+      assert.equal(degradedBanner.hidden, true, 'degraded banner must hide when canWriteOptions is true');
+
       host.dispose();
       assert.ok(bundle.code.includes('setStickyModelSelection') && bundle.code.includes('resolveDraftStoreActions'));
       console.log('[PASS] Composer picker instanceId, effort tracking, Orchestrator toggle & DOM stability verified');
@@ -1366,6 +1408,74 @@ try {
       globalThis.innerWidth = prevW;
       globalThis.innerHeight = prevH;
     }
+  }
+
+  // 9. Upgrade-resilience contract checks & mocked upstream sync checker
+  {
+    const mockUpToDateFetch = async url => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { tag_name: 'v1.5.4', name: 'v1.5.4', published_at: '2026-11-27T19:58:41Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.5.4' };
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ahead_by: 0, commits: [] };
+        },
+      };
+    };
+    const upOk = await checkUpstream({ fetchImpl: mockUpToDateFetch });
+    assert.equal(upOk.ok, true);
+    assert.equal(upOk.upToDate, true);
+    assert.equal(upOk.aheadBy, 0);
+    assert.equal(upOk.latestTag, 'v1.5.4');
+
+    const mockBehindFetch = async url => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { tag_name: 'v1.5.5', name: 'v1.5.5', published_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.5.5' };
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ahead_by: 2,
+            commits: [
+              { sha: 'aaaaaaa1111111', commit: { message: 'fix: minor tweak', committer: { date: '2026-11-30T00:00:00Z' } }, html_url: 'https://example.com/1' },
+              { sha: 'bbbbbbb2222222', commit: { message: 'chore: release 1.5.5\n\nnotes', committer: { date: '2026-12-01T00:00:00Z' } }, html_url: 'https://example.com/2' },
+            ],
+          };
+        },
+      };
+    };
+    const upBehind = await checkUpstream({ fetchImpl: mockBehindFetch });
+    assert.equal(upBehind.ok, true);
+    assert.equal(upBehind.upToDate, false);
+    assert.equal(upBehind.aheadBy, 2);
+    assert.equal(upBehind.latestTag, 'v1.5.5');
+    assert.equal(upBehind.latestSha, 'bbbbbbb2222222');
+    assert.equal(upBehind.commits.length, 2);
+    assert.equal(upBehind.commits[1].message, 'chore: release 1.5.5');
+
+    const upFail = await checkUpstream({
+      fetchImpl: async () => { throw new Error('offline'); },
+    });
+    assert.equal(upFail.ok, false);
+    assert.equal(upFail.upToDate, false);
+    assert.ok(upFail.error.includes('offline'));
+    console.log('[PASS] Upgrade contract diagnostics, degraded notice & mocked upstream sync checker verified');
   }
 } finally {
   rmSync(TMP_ROOT, { recursive: true, force: true });

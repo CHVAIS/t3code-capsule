@@ -844,7 +844,7 @@ export function buildSidebarRuntimeCode() {
         orch3dChamber: 'Chamber', orch3dHelix: 'Helix', orch3dOrbital: 'Orbital',
         orch3dMatrix: 'Matrix', orch3dLouver: 'Louver', orch3dSpark: 'Spark',
         orchestratorIcon: 'Orchestrator icon', orchIconPrism: 'Prism', orchIconGravity: 'Orbit', orchIconSemicircle: 'Seat', orchIconNone: 'None',
-        healthTitle: 'Diagnostics', healthS3: 'Conversation folder not found (S3). Stats may be incomplete.', healthS4: 'Failed to read conversation DB repeatedly (S4).',
+        healthTitle: 'Diagnostics', healthS3: 'Conversation folder not found (S3). Stats may be incomplete.', healthS4: 'Failed to read conversation DB repeatedly (S4).', healthF3: 'T3 Code update broke UI/effort contract (F3). Click "Native" in model capsule or run doctor.', healthF4: 'Capsule failed to attach to T3 Code DOM (F4). Run doctor to inspect new selectors.',
         resetDay: '{n} d', resetHour: '{n} hr', resetMinute: '{n} min', resetMinuteOnly: '{n} min', resetJoin: ' ',
       },
       'zh-CN': {
@@ -886,7 +886,7 @@ export function buildSidebarRuntimeCode() {
         orch3dChamber: '星仓', orch3dHelix: '双螺旋', orch3dOrbital: '轨道',
         orch3dMatrix: '矩阵', orch3dLouver: '光栅', orch3dSpark: '星火',
         orchestratorIcon: 'Orchestrator 图标', orchIconPrism: '棱镜', orchIconGravity: '引力', orchIconSemicircle: '座椅', orchIconNone: '无',
-        healthTitle: '运行诊断提醒', healthS3: '找不到对话数据目录（S3），统计可能为空。', healthS4: '连续多次读取对话库失败（S4），统计可能延迟。',
+        healthTitle: '运行诊断提醒', healthS3: '找不到对话数据目录（S3），统计可能为空。', healthS4: '连续多次读取对话库失败（S4），统计可能延迟。', healthF3: 'T3 Code 升级导致 UI 或思考强度适配失效（F3），可在模型胶囊点击「退回原生」或运行 doctor 诊断。', healthF4: '胶囊未能挂载到 T3 Code 页面（F4），请运行 doctor 检查新版本选择器。',
         resetDay: '{n}天', resetHour: '{n}小时', resetMinute: '{n}分', resetMinuteOnly: '{n}分钟', resetJoin: '',
       },
       'zh-TW': {
@@ -928,7 +928,7 @@ export function buildSidebarRuntimeCode() {
         orch3dChamber: '星倉', orch3dHelix: '雙螺旋', orch3dOrbital: '軌道',
         orch3dMatrix: '矩陣', orch3dLouver: '光柵', orch3dSpark: '星火',
         orchestratorIcon: 'Orchestrator 圖示', orchIconPrism: '稜鏡', orchIconGravity: '引力', orchIconSemicircle: '座椅', orchIconNone: '無',
-        healthTitle: '執行診斷提醒', healthS3: '找不到對話資料夾（S3），統計可能為空。', healthS4: '連續多次讀取對話庫失敗（S4），統計可能延遲。',
+        healthTitle: '執行診斷提醒', healthS3: '找不到對話資料夾（S3），統計可能為空。', healthS4: '連續多次讀取對話庫失敗（S4），統計可能延遲。', healthF3: 'T3 Code 升級導致 UI 或思考強度適配失效（F3），可在模型膠囊點擊「退回原生」或執行 doctor 診斷。', healthF4: '膠囊未能掛載到 T3 Code 頁面（F4），請執行 doctor 檢查新版本選擇器。',
         resetDay: '{n}天', resetHour: '{n}小時', resetMinute: '{n}分', resetMinuteOnly: '{n}分鐘', resetJoin: '',
       },
     };
@@ -1033,6 +1033,7 @@ export function buildSidebarRuntimeCode() {
       let fxAcctId = '';
       let state = { data: null, prefs: {}, catalog: null, bridgePort: 47831 };
       let usageData = null;
+      let sidebarVisible = true;
 
       try {
         const savedScale = localStorage.getItem('t3Capsule.usageScale');
@@ -1539,6 +1540,9 @@ export function buildSidebarRuntimeCode() {
         };
       })();
 
+      const syncFxActive = () => fxPreview.setActive(view === 'fx' && sidebarVisible && !document.hidden);
+      document.addEventListener?.('visibilitychange', syncFxActive);
+
       function renderFx() {
         const prefs = state.prefs || {};
         const catalog = state.catalog;
@@ -1618,7 +1622,7 @@ export function buildSidebarRuntimeCode() {
         if (view === 'stats') renderStats();
         renderSettings();
         if (view === 'fx') renderFx();
-        fxPreview.setActive(view === 'fx');
+        syncFxActive();
       }
 
       function setView(nextView) {
@@ -1785,6 +1789,10 @@ export function buildSidebarRuntimeCode() {
       return {
         setView,
         getView: () => view,
+        setVisible(next) {
+          sidebarVisible = Boolean(next);
+          syncFxActive();
+        },
         update(nextState = {}) {
           if (nextState.data !== undefined) state.data = nextState.data;
           if (nextState.prefs) state.prefs = nextState.prefs;
@@ -1797,6 +1805,7 @@ export function buildSidebarRuntimeCode() {
           if (view === 'stats') renderUsage();
         },
         dispose() {
+          document.removeEventListener?.('visibilitychange', syncFxActive);
           fxPreview.setActive(false);
           styleEl.remove();
           rootEl.remove();

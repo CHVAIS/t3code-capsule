@@ -52,12 +52,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3
 - **动态路径与版本发现 (`src/paths.mjs`, `src/injector.mjs`)**：自动扫描 `T3 Code*.exe` / `T3 Code*.app`、`t3code-v*` 下最新的 `DevToolsActivePort` 及 `statev*.sqlite`。
 - **升级后自动修复快捷方式**：每 5 分钟、以及检测到 T3 Code 可执行文件或 `app.asar` 版本变化（通过 `.t3-install-state.json` 比对）时，后台异步执行 `setup-windows.ps1 -NoAutoStart`，把被安装包覆盖掉的 `--remote-debugging-port=0` 补回快捷方式（只改缺参数的 `.lnk`，不碰正在运行的 T3 Code）。
 - **胶囊始终跟随 T3 Code 显示，且不打断任务**：若 T3 Code 不是从带参数的快捷方式启动（如更新后自重启），仅当它**启动 60 秒内**且**没有任何任务在运行**时才自动带参数重开一次（10 分钟内最多一次）；超过 60 秒或有任务在跑则只记录提示，绝不关闭正在使用的窗口。
-- **集中适配层 (`src/t3_adapter.mjs`)**：所有 T3 Code DOM 选择器、React Fiber 属性名与 SQLite 表前缀版本集中维护，避免散落硬编码。
-- **一键诊断 (`scripts/doctor.mjs` & `GET /api/doctor`)**：
+- **集中适配层 (`src/t3_adapter.mjs`)**：所有 T3 Code DOM 选择器（含 `modelTriggerIcon`）、React Fiber 属性名（含 `composerModelOptions` / `draftModelOptionsChangePaths`）、Zustand store action 匹配签名（`T3_DRAFT_STORE_MATCHERS`）与 SQLite 表前缀版本集中维护，避免散落硬编码。若升级导致写入失效，模型浮层自动提示一键退回原生控件。
+- **升级后自动契约自检与实机冒烟 (`scripts/doctor.mjs`, `scripts/smoke-live.mjs`)**：检测到 T3 Code 升级后，首次挂载底栏时自动执行 `diagnose()` 契约校验并写入 `.t3-install-state.json`；也可随时运行一键诊断与可逆实机冒烟：
   ```bash
-  node scripts/doctor.mjs
+  node scripts/doctor.mjs --live-smoke --check-upstream
   ```
-  自动检查 Node 版本、T3 安装路径与 `app.asar` 版本、快捷方式与 `T3CodeCapsule` 任务状态、CDP 连通性、`state*.sqlite` 表结构、页面 DOM/Fiber 命中率及桥接配额状态（若 T3 升级改动了选择器还会列出候选 `[data-*]` 属性协助快速适配）。
+  自动检查 Node 版本、T3 安装路径与 `app.asar` 版本、快捷方式与 `T3CodeCapsule` 任务状态、CDP 连通性、`state*.sqlite` 表结构、页面 DOM/Fiber 与 `effortContractOk` 命中率、桥接配额状态、模型切换/思考强度可逆冒烟，以及上游 `Lumidarin/agy-capsule` 同步状态（`upstream-sync.json`）。若 T3 升级改动了契约，还会列出候选 `domAttrs`、`fiberProps` 与 `storeActionHints` 协助快速适配。
 
 ---
 
@@ -84,8 +84,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_tools\agy_downloads\t3
 ## 个性化配置与自检
 
 - 复制 `config.example.json` 为 `config.json`（或在右侧 `设置` 页签实时调整，自动持久化到 `config.json`）。
-- 运行自检与升级诊断：
+- 运行自检、实机可逆冒烟与上游同步检查（基线版本追踪在 `upstream-sync.json`）：
   ```bash
   node test/verify.mjs
-  node scripts/doctor.mjs
+  node scripts/doctor.mjs --live-smoke --check-upstream
+  node scripts/smoke-live.mjs
+  node scripts/check-upstream.mjs
   ```

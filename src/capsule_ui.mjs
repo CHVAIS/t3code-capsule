@@ -3,14 +3,14 @@ import {
   buildSidebarRuntimeCode,
   buildUsagePresentationCode,
 } from './sidebar_ui.mjs';
-import { COMPOSER_PICKER_CSS, NATIVE_MODEL_BUBBLE_CSS, createT3ComposerPicker } from './composer_picker.mjs';
+import { COMPOSER_PICKER_CSS, createT3ComposerPicker } from './composer_picker.mjs';
 import { EFFORT_BAR_CSS, effortEffects, mountEffortBar, mountOrchestratorSwitch } from './effort_bar.mjs';
 import { createUpstreamEffort } from './effort_upstream.mjs';
 import { createMotionThemes, motionThemes } from './motion_themes.mjs';
-import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
+import { T3_DOM_SELECTORS, T3_DRAFT_STORE_MATCHERS, T3_FIBER_PROPS, buildNativeModelBubbleCss } from './t3_adapter.mjs';
 import { createTurnPresentation } from './turn_ui.mjs';
 
-export const UI_VERSION = 20;
+export const UI_VERSION = 21;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -698,7 +698,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
   const cssJson = JSON.stringify(CAPSULE_CSS);
   const htmlJson = JSON.stringify(STRIP_HTML);
   const logoSvgJson = JSON.stringify(CAPSULE_LOGO_SVG);
-  const adapterJson = JSON.stringify({ selectors: T3_DOM_SELECTORS, fiber: T3_FIBER_PROPS });
+  const adapterJson = JSON.stringify({
+    selectors: T3_DOM_SELECTORS,
+    fiber: T3_FIBER_PROPS,
+    storeMatchers: T3_DRAFT_STORE_MATCHERS,
+  });
 
   const code = `(() => {
     const OWNER = ${Number(ownerTs)};
@@ -715,7 +719,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     ${mountEffortBar.toString()}
     ${mountOrchestratorSwitch.toString()}
     const t3ComposerPickerFactory = ${createT3ComposerPicker.toString()};
-    const NATIVE_MODEL_BUBBLE_CSS = ${JSON.stringify(NATIVE_MODEL_BUBBLE_CSS)};
+    const NATIVE_MODEL_BUBBLE_CSS = ${JSON.stringify(buildNativeModelBubbleCss(T3_DOM_SELECTORS))};
 
     let nativeModelStyleEl = document.getElementById('t3-capsule-native-layout');
     if (!nativeModelStyleEl) {
@@ -775,6 +779,26 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (props[k] !== undefined && props[k] !== null) return props[k];
       }
       return undefined;
+    }
+
+    function pickNestedFn(obj, paths) {
+      for (const path of paths || []) {
+        let cur = obj;
+        for (const seg of path || []) {
+          if (!cur || typeof cur !== 'object') { cur = undefined; break; }
+          cur = cur[seg];
+        }
+        if (typeof cur === 'function') return cur;
+      }
+      return null;
+    }
+
+    function matchesAnyTokenGroup(src, groups) {
+      if (!src || !Array.isArray(groups)) return false;
+      for (const group of groups) {
+        if (Array.isArray(group) && group.length && group.every(tok => src.includes(tok))) return true;
+      }
+      return false;
     }
 
     const shellSlots = new WeakMap();
@@ -890,17 +914,22 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
           if (!p || typeof p !== 'object') continue;
           if (!crossedSideBoundary && p.isSendBusy === true) isSendBusy = true;
-          if (!crossedSideBoundary && !composerModelOptions && p.composerModelOptions && typeof p.composerModelOptions === 'object') {
-            composerModelOptions = p.composerModelOptions;
+          if (!crossedSideBoundary && !composerModelOptions) {
+            const cmo = pickFiberProp(p, ADAPTER.fiber.composerModelOptions);
+            if (cmo && typeof cmo === 'object') composerModelOptions = cmo;
           }
           if (!crossedSideBoundary && !draftTarget) {
-            if (p.routeKind === 'draft' && p.draftId) draftTarget = p.draftId;
-            else if (p.routeThreadRef && typeof p.routeThreadRef === 'object') draftTarget = p.routeThreadRef;
-            else if (p.draftId) draftTarget = p.draftId;
-            else if (p.composerDraftTarget !== undefined && p.composerDraftTarget !== null) draftTarget = p.composerDraftTarget;
+            const rk = pickFiberProp(p, ADAPTER.fiber.routeKind);
+            const did = pickFiberProp(p, ADAPTER.fiber.draftId);
+            const rtr = pickFiberProp(p, ADAPTER.fiber.routeThreadRef);
+            const cdt = pickFiberProp(p, ADAPTER.fiber.composerDraftTarget);
+            if (rk === 'draft' && did) draftTarget = did;
+            else if (rtr && typeof rtr === 'object') draftTarget = rtr;
+            else if (did) draftTarget = did;
+            else if (cdt !== undefined && cdt !== null) draftTarget = cdt;
           }
-          if (!crossedSideBoundary && !onDraftModelOptionsChange && typeof p.effortColumn?.props?.traits?.onDraftModelOptionsChange === 'function') {
-            onDraftModelOptionsChange = p.effortColumn.props.traits.onDraftModelOptionsChange;
+          if (!crossedSideBoundary && !onDraftModelOptionsChange) {
+            onDraftModelOptionsChange = pickNestedFn(p, ADAPTER.fiber.draftModelOptionsChangePaths);
           }
           if (!crossedSideBoundary && !fiberThreadId) {
             const directTid = pickFiberProp(p, ADAPTER.fiber.threadId);
@@ -989,7 +1018,20 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
         }
       } catch {}
-      return { fiberThreadId, modelSelection, catalog, selectFn, compactFn, canCompact, isSendBusy, hasProviderStatuses, draftTarget, onDraftModelOptionsChange, anchor };
+      return {
+        fiberThreadId,
+        modelSelection,
+        catalog,
+        selectFn,
+        compactFn,
+        canCompact,
+        isSendBusy,
+        hasProviderStatuses,
+        hasComposerModelOptions: Boolean(composerModelOptions),
+        draftTarget,
+        onDraftModelOptionsChange,
+        anchor,
+      };
     }
 
     function resolveDraftStoreActions(anchor) {
@@ -1008,9 +1050,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             const ms = st.memoizedState;
             if (typeof ms === 'function') {
               const src = String(ms);
-              if (!setModelSelection && src.includes('modelSelectionByProvider') && src.includes('replaceOptions')) {
+              if (!setModelSelection && matchesAnyTokenGroup(src, ADAPTER.storeMatchers?.setModelSelection)) {
                 setModelSelection = ms;
-              } else if (!setStickyModelSelection && src.includes('stickyModelSelectionByProvider') && src.includes('stickyActiveProvider')) {
+              } else if (!setStickyModelSelection && matchesAnyTokenGroup(src, ADAPTER.storeMatchers?.setStickyModelSelection)) {
                 setStickyModelSelection = ms;
               }
               if (setModelSelection && setStickyModelSelection) break;
@@ -1466,6 +1508,13 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             });
           }
           mpWrap.hidden = false;
+          const storeActs = resolveDraftStoreActions(targetMeta?.anchor);
+          const canWriteOptions = Boolean(
+            ((targetMeta?.draftTarget || lastPrimaryDraftTarget) && storeActs.setModelSelection) ||
+            storeActs.setStickyModelSelection ||
+            targetMeta?.onDraftModelOptionsChange ||
+            lastPrimaryDraftOptChange
+          );
           strip._modelPickerHost.update({
             prefs,
             catalog: activeCatalog,
@@ -1475,6 +1524,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             },
             modelText: payload?.modelText || payload?.model || '',
             exhaustions: payload?.exhaustions || [],
+            canWriteOptions,
           });
         } else {
           mpWrap.hidden = true;
@@ -1758,6 +1808,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         capsuleTabEl.style.background = 'transparent';
         capsuleTabEl.style.color = 'var(--muted-foreground, #71717a)';
       }
+      sidebarInstance?.setVisible?.(Boolean(capsuleTabActive));
     }
 
     function unmountNativeTab() {
@@ -1773,6 +1824,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       dockEl?.remove();
       dockEl = null;
       for (const stray of document.querySelectorAll('#t3-capsule-right-dock')) stray.remove();
+      sidebarInstance?.setVisible?.(false);
     }
 
     function ensureTopbarToggle() {
@@ -1932,6 +1984,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       }
       if (!rowParent || rowParent === document.body) {
         currentRightMode = 'hidden';
+        sidebarInstance?.setVisible?.(false);
         return;
       }
 
@@ -1995,6 +2048,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       const sidebarEl = ensureSidebarInstance();
       if (dockEl.parentElement !== rowParent) rowParent.appendChild(dockEl);
       if (sidebarEl.parentElement !== dockEl) dockEl.appendChild(sidebarEl);
+      sidebarInstance?.setVisible?.(true);
     }
 
     function openRightPanel(targetView) {
@@ -2244,21 +2298,28 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         const primary = composers.find(c => !c.isSidePane) || composers[0] || null;
         const primarySidePane = primary?.isSidePane ? qClosest(primary.shell, ADAPTER.selectors.sideChatPane) : null;
         const fiberInfo = primary ? readFiberInfo(primary.controls, primary.footer, primarySidePane) : null;
+        const storeActs = primary ? resolveDraftStoreActions(primary.anchor) : { setModelSelection: null, setStickyModelSelection: null };
         const fiber = {
           threadId: Boolean(fiberInfo?.fiberThreadId),
           modelSelection: Boolean(fiberInfo?.modelSelection),
           modelSelectFn: typeof fiberInfo?.selectFn === 'function',
           compactFn: typeof fiberInfo?.compactFn === 'function',
           providerStatuses: Boolean(fiberInfo?.hasProviderStatuses),
+          composerModelOptions: Boolean(fiberInfo?.hasComposerModelOptions),
+          draftTarget: Boolean(fiberInfo?.draftTarget),
+          onDraftModelOptionsChange: typeof fiberInfo?.onDraftModelOptionsChange === 'function',
+          draftStoreSetModel: typeof storeActs?.setModelSelection === 'function',
+          draftStoreSetSticky: typeof storeActs?.setStickyModelSelection === 'function',
         };
         const fiberOk = Boolean(fiber.threadId && fiber.modelSelection && fiber.modelSelectFn && fiber.compactFn && fiber.providerStatuses);
+        const effortContractOk = Boolean(fiber.draftStoreSetModel || fiber.draftStoreSetSticky || fiber.onDraftModelOptionsChange);
         const domOk = Boolean(
           selectors.composerShells?.matched &&
           (selectors.composerFooter?.matched || selectors.composerRestingControls?.matched) &&
           selectors.conversationArea?.matched
         );
-        const candidates = { domAttrs: [], fiberProps: [] };
-        if (!domOk || !fiberOk) {
+        const candidates = { domAttrs: [], fiberProps: [], storeActionHints: [] };
+        if (!domOk || !fiberOk || !effortContractOk) {
           const domSet = new Set();
           for (const el of document.querySelectorAll('*')) {
             for (const attr of el.getAttributeNames()) {
@@ -2271,22 +2332,43 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
           candidates.domAttrs = [...domSet];
           const fSet = new Set();
-          const anchor = primary?.controls?.querySelector('button') || primary?.footer;
+          const anchor = primary?.anchor || qFirst(primary?.controls, ADAPTER.selectors.modelTrigger) || primary?.controls?.querySelector('button') || primary?.footer;
           const fk = anchor && Object.keys(anchor).find(k => k.startsWith('__reactFiber$'));
           for (let f = fk && anchor[fk], d = 0; f && d < 50 && fSet.size < 25; f = f.return, d++) {
             const p = f.memoizedProps;
             if (!p || typeof p !== 'object') continue;
             for (const k of Object.keys(p)) {
-              if (/compact|model|provider|thread|usage|panel|composer/i.test(k)) {
+              if (/compact|model|provider|thread|usage|panel|composer|draft|effort/i.test(k)) {
                 fSet.add(k);
                 if (fSet.size >= 25) break;
               }
             }
           }
           candidates.fiberProps = [...fSet];
+          const hintSet = new Set();
+          for (let f = fk && anchor[fk], d = 0; f && d < 70 && hintSet.size < 20; f = f.return, d++) {
+            let st = f.memoizedState;
+            let hi = 0;
+            while (st && hi < 2000 && hintSet.size < 20) {
+              const ms = st.memoizedState;
+              if (typeof ms === 'function') {
+                const matches = String(ms).match(/[A-Za-z_]\w*(?:ModelSelection|ModelOptions|Provider|Sticky)\w*/g);
+                if (matches) {
+                  for (const tok of matches) {
+                    hintSet.add(tok);
+                    if (hintSet.size >= 20) break;
+                  }
+                }
+              }
+              st = st.next;
+              hi++;
+            }
+          }
+          candidates.storeActionHints = [...hintSet];
         }
         return {
-          ok: Boolean(domOk && (composers.length === 0 || fiberOk)),
+          ok: Boolean(domOk && (composers.length === 0 || (fiberOk && effortContractOk))),
+          effortContractOk,
           version: VERSION,
           selectors,
           fiber,

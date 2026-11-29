@@ -17,6 +17,7 @@ export const T3_DOM_SELECTORS = Object.freeze({
   conversationArea: ['[data-workspace-area="conversation"]'],
   topbarControls: ['[data-panel-layout-controls="true"]', '[data-workspace-titlebar-controls="true"]'],
   modelTrigger: ['button[data-chat-provider-model-picker="true"]', 'button[class*="model-trigger"]', 'button'],
+  modelTriggerIcon: ['[data-chat-provider-model-picker-icon]'],
 });
 
 export const T3_FIBER_PROPS = Object.freeze({
@@ -27,7 +28,46 @@ export const T3_FIBER_PROPS = Object.freeze({
   compactFn: ['onCompactContext'],
   providerStatuses: ['providerStatuses'],
   usage: ['usage'],
+  composerModelOptions: ['composerModelOptions'],
+  draftId: ['draftId'],
+  routeKind: ['routeKind'],
+  routeThreadRef: ['routeThreadRef'],
+  composerDraftTarget: ['composerDraftTarget'],
+  draftModelOptionsChangePaths: [
+    ['onDraftModelOptionsChange'],
+    ['effortColumn', 'props', 'traits', 'onDraftModelOptionsChange'],
+  ],
 });
+
+export const T3_DRAFT_STORE_MATCHERS = Object.freeze({
+  setModelSelection: [
+    ['modelSelectionByProvider', 'replaceOptions'],
+    ['modelSelectionByProvider', 'explicit'],
+  ],
+  setStickyModelSelection: [
+    ['stickyModelSelectionByProvider', 'stickyActiveProvider'],
+    ['stickyModelSelectionByProvider'],
+  ],
+});
+
+export function buildNativeModelBubbleCss(selectors = T3_DOM_SELECTORS) {
+  const iconSels = Array.isArray(selectors?.modelTriggerIcon) && selectors.modelTriggerIcon.length
+    ? selectors.modelTriggerIcon
+    : ['[data-chat-provider-model-picker-icon]'];
+  const hideTagSelectors = iconSels
+    .map(sel => `[data-t3-hide-tags="true"] ${sel} span[aria-hidden="true"]`)
+    .join(',\n  ');
+  return `
+  [data-t3-composer-picker="enhanced"] button[data-t3-native-model-trigger="true"] {
+    position: absolute !important; width: 0 !important; min-width: 0 !important; max-width: 0 !important;
+    height: 0 !important; overflow: hidden !important; padding: 0 !important; margin: 0 !important;
+    border: 0 !important; opacity: 0 !important; pointer-events: none !important;
+  }
+  ${hideTagSelectors} {
+    display: none !important;
+  }
+`;
+}
 
 export const T3_SQLITE_TABLE_SUFFIXES = Object.freeze([
   'threads',

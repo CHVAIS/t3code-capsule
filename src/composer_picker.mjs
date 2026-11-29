@@ -1,3 +1,5 @@
+import { buildNativeModelBubbleCss } from './t3_adapter.mjs';
+
 export const COMPOSER_PICKER_CSS = `
   .dk-mp-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; }
   .dk-mp-wrap[hidden] { display: none !important; }
@@ -110,18 +112,16 @@ export const COMPOSER_PICKER_CSS = `
   }
   .dk-mp-orch-row { display: flex; gap: 4px; padding-top: 2px; }
   .dk-mp-orch-row[hidden] { display: none; }
+  .dk-mp-degraded {
+    font-size: 11px; line-height: 1.35; padding: 5px 8px; border-radius: 6px; margin-top: 2px;
+    border: 1px solid color-mix(in srgb, #f59e0b 48%, transparent);
+    background: color-mix(in srgb, #f59e0b 12%, transparent);
+    color: var(--foreground, #ebebeb);
+  }
+  .dk-mp-degraded[hidden] { display: none; }
 `;
 
-export const NATIVE_MODEL_BUBBLE_CSS = `
-  [data-t3-composer-picker="enhanced"] button[data-t3-native-model-trigger="true"] {
-    position: absolute !important; width: 0 !important; min-width: 0 !important; max-width: 0 !important;
-    height: 0 !important; overflow: hidden !important; padding: 0 !important; margin: 0 !important;
-    border: 0 !important; opacity: 0 !important; pointer-events: none !important;
-  }
-  [data-t3-hide-tags="true"] [data-chat-provider-model-picker-icon] span[aria-hidden="true"] {
-    display: none !important;
-  }
-`;
+export const NATIVE_MODEL_BUBBLE_CSS = buildNativeModelBubbleCss();
 
 /**
  * Browser-serializable T3 composer model picker factory.
@@ -217,6 +217,9 @@ export function createT3ComposerPicker(deps) {
     const tiersEl = document.createElement('div');
     tiersEl.className = 'dk-mp-tiers-inline';
     tiersEl.hidden = true;
+    const degradedEl = document.createElement('div');
+    degradedEl.className = 'dk-mp-degraded';
+    degradedEl.hidden = true;
 
     let currentState = null;
     let activeInstanceId = '';
@@ -437,7 +440,7 @@ export function createT3ComposerPicker(deps) {
       commitModel(instId, targetModel.slug, { [desc.id]: opt.id });
     });
 
-    panel.append(head, accountsRow, listEl, orchControl.element, effortBar.element, tiersEl, flagsEl);
+    panel.append(head, accountsRow, listEl, orchControl.element, degradedEl, effortBar.element, tiersEl, flagsEl);
     wrap.append(pill, panel);
     pill.popoverTargetElement = panel;
 
@@ -531,6 +534,7 @@ export function createT3ComposerPicker(deps) {
         lang, instId, curSelInst, curSelModel, optsSig, acctsSig, modelsSig,
         prefs.orchestratorMode || '', prefs.showModelDots !== false ? '1' : '0',
         prefs.hideModelTags ? '1' : '0', prefs.showEffortBar !== false ? '1' : '0', flagsSig,
+        currentState.canWriteOptions === false ? '0' : '1',
       ].join('||');
 
       if (!force && sig === lastPopupSig) return;
@@ -597,6 +601,17 @@ export function createT3ComposerPicker(deps) {
         checked: isOrchActive,
         modelName: (isOrchActive ? curModel?.name : orchModels[0]?.name) || 'Orchestrator',
       });
+
+      const hasEffortDesc = Boolean(findReasoningDescriptor(curModel));
+      const showDegraded = currentState.canWriteOptions === false && hasEffortDesc;
+      degradedEl.hidden = !showDegraded;
+      if (showDegraded) {
+        degradedEl.textContent = isZhTw
+          ? 'T3 Code 升級導致思考強度寫入適配失效，請點右上角「退回原生」'
+          : isZh
+            ? 'T3 Code 升级导致思考强度写入适配失效，请点右上角「退回原生」'
+            : 'T3 Code update broke effort sync. Click "Native" above to restore native controls.';
+      }
 
       syncEffortForTarget(curModel);
 

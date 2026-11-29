@@ -557,7 +557,19 @@ export async function runInjector(argv = process.argv.slice(2)) {
   } catch {}
   let lastRestartMs = 0;
   let antigravityAutoLaunched = false;
+  let pendingContractProbeVersion = '';
+  let lastContractHealth = null;
   let lastSummary = { cdp: 'init', pages: 0, threadId: '', composers: 0, autoCompactEvents: 0, lastAutoCompact: null };
+
+  function updateInstallStateFile(patch) {
+    const statePath = join(rootDir, '.t3-install-state.json');
+    let prev = {};
+    try {
+      const raw = JSON.parse(readFileSync(statePath, 'utf8'));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) prev = raw;
+    } catch {}
+    writeFileSync(statePath, JSON.stringify({ ...prev, ...patch }, null, 2) + '\n', 'utf8');
+  }
 
   function applySettingsPatch(patch) {
     const safe = filterUiSettingsPatch(patch);
@@ -585,6 +597,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
     const t3Version = asarPath ? readAsarPackageVersion(asarPath) : '';
     const sig = exe ? `${exe.path}|${exe.size}|${Math.trunc(exe.mtimeMs)}|${t3Version}` : '';
     const updated = Boolean(sig && lastInstallSig && sig !== lastInstallSig);
+    if (updated) pendingContractProbeVersion = t3Version || 'new-build';
     if (!updated && lastShortcutCheckMs > 0 && now - lastShortcutCheckMs < SHORTCUT_RECHECK_MS) return;
     lastShortcutCheckMs = now;
     if (sig) lastInstallSig = sig;
@@ -605,11 +618,12 @@ export async function runInjector(argv = process.argv.slice(2)) {
         const fixed = String(stdout || '').split(/\r?\n/).filter(l => l.startsWith('[UPDATE]'));
         if (fixed.length) console.log(`[t3code-capsule] Restored --remote-debugging-port on ${fixed.length} T3 Code shortcut(s)${updated ? ` after update (${t3Version || 'new build'})` : ''}.`);
         try {
-          writeFileSync(
-            join(rootDir, '.t3-install-state.json'),
-            JSON.stringify({ signature: sig, t3Version, checkedAt: new Date().toISOString(), repaired: fixed.length }, null, 2) + '\n',
-            'utf8'
-          );
+          updateInstallStateFile({
+            signature: sig,
+            t3Version,
+            checkedAt: new Date().toISOString(),
+            repaired: fixed.length,
+          });
         } catch {}
       }
     );
@@ -838,6 +852,25 @@ export async function runInjector(argv = process.argv.slice(2)) {
           continue;
         }
 
+        if (pendingContractProbeVersion && state?.hasFooter) {
+          const probeVer = pendingContractProbeVersion;
+          pendingContractProbeVersion = '';
+          const diag = await client.evalValue(`globalThis.__t3CapsuleDeck?.diagnose?.()??null`).catch(() => null);
+          console.log(`[t3code-capsule] Post-upgrade contract check (T3 ${probeVer}): ok=${Boolean(diag?.ok)} effortContract=${Boolean(diag?.effortContractOk)}`);
+          try {
+            updateInstallStateFile({
+              lastContractCheck: {
+                t3Version: probeVer,
+                checkedAt: new Date().toISOString(),
+                ok: Boolean(diag?.ok),
+                effortContractOk: Boolean(diag?.effortContractOk),
+                fiber: diag?.fiber || null,
+              },
+            });
+          } catch {}
+          lastContractHealth = diag && diag.ok === false ? { code: 'F3' } : null;
+        }
+
         const composers = Array.isArray(state.composers) && state.composers.length
           ? state.composers
           : state.hasFooter
@@ -942,8 +975,14 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (primaryOut && !primaryOut.health) {
           const s4 = getAntigravityDbHealth();
           if (s4) primaryOut.health = s4;
+          else if (lastContractHealth) primaryOut.health = lastContractHealth;
           else if (!existsSync(resolveT3StateDbPath(userDataDir)) && resolveUsageDirectories(userDataDir, config.usageScope).length === 0) {
             primaryOut.health = { code: 'S3' };
+          }
+        }
+        if (lastContractHealth) {
+          for (const slotEntry of Object.values(slots)) {
+            if (slotEntry && !slotEntry.health) slotEntry.health = lastContractHealth;
           }
         }
         lastSummary.threadId = state.threadId || '';
@@ -967,10 +1006,10 @@ export async function runInjector(argv = process.argv.slice(2)) {
 
         const nowMs = Date.now();
         const usageEnabled = config.showUsageActivity !== false || config.showModelUsage !== false;
-        const needUsageRefresh = usageEnabled && (
+        const needUsageRefresh = usageEnabled && Boolean(state.wantUsage) && (
           lastUsageScope !== config.usageScope ||
           nowMs - lastUsageReadAt >= 15_000 ||
-          (state.wantUsage && !client.lastUsageSig)
+          !client.lastUsageSig
         );
         if (needUsageRefresh) {
           lastUsageReadAt = nowMs;

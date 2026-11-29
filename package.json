@@ -9,6 +9,9 @@
   },
   "scripts": {
     "start": "node src/injector.mjs",
-    "test": "node test/verify.mjs"
+    "test": "node test/verify.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "smoke": "node scripts/smoke-live.mjs",
+    "check-upstream": "node scripts/check-upstream.mjs"
   }
 }
