@@ -5,7 +5,7 @@ import {
 } from './sidebar_ui.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
 
-export const UI_VERSION = 15;
+export const UI_VERSION = 16;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -71,6 +71,7 @@ export function buildPresentationCode() {
         noQuotaCliAuth: "Run 'agy' in a terminal once to sign in for desktop-free live quota, or open Antigravity Desktop.",
         noQuotaLastSeen: 'Last seen',
         stale: 'Last updated', ttft: 'TTFT', speedUnit: 'tok/s', compacting: 'compacting…', compacted: 'compacted',
+        compactedNextTurn: 'next turn', compactedWas: 'was',
       },
       'zh-CN': {
         cache: '缓存', used: '已用', turn0: '首轮', read: '读取', think: '思考', write: '写入',
@@ -83,6 +84,7 @@ export function buildPresentationCode() {
         noQuotaCliAuth: '在终端运行一次 agy 完成登录即可免开桌面端显示实时额度，或打开 Antigravity 桌面端',
         noQuotaLastSeen: '上次记录',
         stale: '上次更新', ttft: 'TTFT', speedUnit: 'tok/s', compacting: '压缩中…', compacted: '已压缩',
+        compactedNextTurn: '下轮更新', compactedWas: '原',
       },
       'zh-TW': {
         cache: '快取', used: '已用', turn0: '首輪', read: '讀取', think: '思考', write: '寫入',
@@ -95,6 +97,7 @@ export function buildPresentationCode() {
         noQuotaCliAuth: '在終端機執行一次 agy 完成登入即可免開桌面端顯示即時額度，或開啟 Antigravity 桌面端',
         noQuotaLastSeen: '上次記錄',
         stale: '上次更新', ttft: 'TTFT', speedUnit: 'tok/s', compacting: '壓縮中…', compacted: '已壓縮',
+        compactedNextTurn: '下輪更新', compactedWas: '原',
       },
     };
 
@@ -179,37 +182,47 @@ export function buildPresentationCode() {
         : (data.compactedAwaitingNextTurn || data.autoCompactStatus === 'compacted')
           ? 'compacted'
           : '';
-      const compactBadge = compactState === 'compacting' ? t.compacting : compactState === 'compacted' ? t.compacted : '';
+      const isCompactedPending = compactState === 'compacted';
+      const compactBadge = compactState === 'compacting' ? t.compacting : isCompactedPending ? t.compacted : '';
       const pillCtxText = compactState === 'compacting'
         ? (usedPct + ' · ' + t.compacting)
-        : compactState === 'compacted'
-          ? (usedPct + ' ✓')
+        : isCompactedPending
+          ? (t.compacted + ' ✓')
           : usedPct;
+      const summaryPctText = compactState === 'compacting'
+        ? (usedPct + ' · ' + t.compacting)
+        : isCompactedPending
+          ? (t.compacted + ' ✓')
+          : usedPct;
+      const summaryFracText = isCompactedPending
+        ? (hasMax && ctx > 0 ? (t.compactedNextTurn + ' · ' + t.compactedWas + ' ' + usedPct) : t.compactedNextTurn)
+        : usedFrac;
 
       const errPct = prefs.autoCompactEnabled !== false
         ? Math.max(50, Math.min(95, Number(prefs.autoCompactThresholdPct) || 85))
         : 90;
       const warnPct = Math.min(errPct - 5, 75);
-      const contextTone = compactState === 'compacted' ? 'compacted'
+      const contextTone = isCompactedPending ? 'compacted'
         : compactState === 'compacting' ? 'compacting'
         : (prefs.showContextWarnings === false || !hasMax) ? ''
         : usedPctNum >= errPct ? 'error'
         : usedPctNum >= warnPct ? 'warning' : '';
 
-      const cacheHitPct = ctx > 0 ? Math.round((cachedIn / ctx) * 100) : 0;
+      const hasCacheData = ctx > 0 && !isCompactedPending;
+      const cacheHitPct = hasCacheData ? Math.round((cachedIn / ctx) * 100) : 0;
+      const cacheHitText = hasCacheData ? (cacheHitPct + '%') : '--%';
       const warnSec = Math.max(1, Number(prefs.cacheWarnMin || 3)) * 60;
       const coldSec = Math.max(warnSec + 60, Number(prefs.cacheColdMin || 4) * 60);
       const lastMs = Number(data.lastStepEpochMs) || 0;
-      const idleSec = ctx > 0 && lastMs > 0 ? Math.max(0, Math.floor((now - lastMs) / 1000)) : 0;
-      let cacheStatus = 'fresh';
-      if (prefs.showCacheWarnings !== false && ctx > 0 && lastMs > 0) {
+      const idleSec = hasCacheData && lastMs > 0 ? Math.max(0, Math.floor((now - lastMs) / 1000)) : 0;
+      let cacheStatus = hasCacheData ? 'fresh' : 'idle';
+      if (hasCacheData && prefs.showCacheWarnings !== false && lastMs > 0) {
         if (idleSec >= coldSec) cacheStatus = 'cold';
         else if (idleSec >= warnSec) cacheStatus = 'warning';
       }
-      const hasCacheData = ctx > 0;
-      const pillCacheVal = hasCacheData ? (cacheHitPct + '%') : '--%';
+      const pillCacheVal = cacheHitText;
       const pillCacheStatus = hasCacheData ? cacheStatus : 'idle';
-      const cacheCountdown = cacheStatus === 'warning'
+      const cacheCountdown = hasCacheData && cacheStatus === 'warning'
         ? ('~' + Math.max(1, Math.ceil((coldSec - idleSec) / 60)) + 'm')
         : '';
       const hasFooterCache = prefs.showCacheInFooter !== false;
@@ -251,15 +264,24 @@ export function buildPresentationCode() {
       const tone5h = toneOf(raw5h);
       const toneWk = toneOf(rawWk);
 
+      const pctOf = val => (isCompactedPending ? '--%' : (hasMax ? Math.round((val / maxCtx) * 100) + '%' : (ctx === 0 ? '0%' : '--%')));
+
       return {
         t, ctx, maxCtx, cachedIn, usedPct, usedPctNum, usedFrac, contextTone,
-        compactState, compactBadge, pillCtxText,
-        segTurn0W: (turn0 * scale).toFixed(2) + '%',
-        segReadW: (read * scale).toFixed(2) + '%',
-        segThinkW: (think * scale).toFixed(2) + '%',
-        segOutW: (write * scale).toFixed(2) + '%',
-        turn0K: fmtTokens(turn0), readK: fmtTokens(read), thinkK: fmtTokens(think), writeK: fmtTokens(write),
-        cacheHitPct, cacheStatus, idleSec,
+        compactState, compactBadge, pillCtxText, summaryPctText, summaryFracText, isCompactedPending,
+        segTurn0W: isCompactedPending ? '0%' : (turn0 * scale).toFixed(2) + '%',
+        segReadW: isCompactedPending ? '0%' : (read * scale).toFixed(2) + '%',
+        segThinkW: isCompactedPending ? '0%' : (think * scale).toFixed(2) + '%',
+        segOutW: isCompactedPending ? '0%' : (write * scale).toFixed(2) + '%',
+        turn0K: isCompactedPending ? '—' : fmtTokens(turn0),
+        readK: isCompactedPending ? '—' : fmtTokens(read),
+        thinkK: isCompactedPending ? '—' : fmtTokens(think),
+        writeK: isCompactedPending ? '—' : fmtTokens(write),
+        turn0Pct: pctOf(turn0),
+        readPct: pctOf(read),
+        thinkPct: pctOf(think),
+        writePct: pctOf(write),
+        cacheHitPct, cacheHitText, cacheStatus, idleSec,
         hasCacheData, pillCacheVal, pillCacheStatus, cacheCountdown, hasFooterCache,
         hasSpeed: prefs.showSpeed !== false,
         speedEffects,
@@ -358,11 +380,16 @@ export const CAPSULE_CSS = `
   .dk-cache-left[data-status="cold"] { color: #e06c75; text-decoration: line-through; opacity: 0.75; }
   .dk-summary-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
   .dk-used-pct > strong { font-weight: 500; color: var(--foreground, #18181b); }
+  [data-context-tone="compacted"] .dk-used-pct > strong { color: #4ea84e; font-weight: 600; }
+  [data-context-tone="compacting"] .dk-used-pct > strong { color: #d4940a; font-weight: 600; }
+  [data-context-tone="compacted"] .dk-used-pct > [data-i18n="used"],
+  [data-context-tone="compacting"] .dk-used-pct > [data-i18n="used"] { display: none; }
   .dk-used-frac { font-variant-numeric: tabular-nums; }
   .dk-track {
     width: 100%; height: 4px; background: rgba(142, 142, 147, 0.24); border-radius: 999px;
     display: flex; gap: 1.5px; overflow: hidden; margin-bottom: 8px;
   }
+  [data-context-tone="compacted"] .dk-track { background: rgba(78, 168, 78, 0.22); }
   .dk-seg { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
   .dk-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .dk-item-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 5px; align-items: stretch; }
@@ -799,6 +826,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     }
 
     function cacheIconHtml(status) {
+      if (status === 'idle') return '';
       if (status === 'cold') return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#e06c75" stroke-width="2" stroke-linecap="round"><line x1="2.2" y1="2.2" x2="9.8" y2="9.8"/><line x1="9.8" y1="2.2" x2="2.2" y2="9.8"/></svg>';
       if (status === 'warning') return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#d4940a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="4.8"/><polyline points="6 3.5 6 6 7.8 7.2"/></svg>';
       return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 6.5 4.8 9.2 10 3"/></svg>';
@@ -889,10 +917,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       setText('[data-k="pillCtx"]', compactTier === '2' && v.compactState === 'compacting' ? v.t.compacting : v.pillCtxText);
       setText('[data-k="pillCacheVal"]', v.pillCacheVal);
       setText('[data-k="pillSpeed"]', v.speedVal);
-      setText('[data-k="valCacheHit"]', v.cacheHitPct + '%');
+      setText('[data-k="valCacheHit"]', v.cacheHitText);
       setText('[data-k="cacheAge"]', v.cacheCountdown);
-      setText('[data-k="usedPct"]', v.compactBadge ? (v.usedPct + ' · ' + v.compactBadge) : v.usedPct);
-      setText('[data-k="usedFrac"]', v.usedFrac);
+      setText('[data-k="usedPct"]', v.summaryPctText);
+      setText('[data-k="usedFrac"]', v.summaryFracText);
       setText('[data-k="turn0K"]', v.turn0K);
       setText('[data-k="readK"]', v.readK);
       setText('[data-k="thinkK"]', v.thinkK);
@@ -1830,9 +1858,9 @@ export function renderPreviewHtml(sampleData) {
 
   const ctxPop = strip.querySelector('.dk-ctx-pop');
   ctxPop.classList.add('static-pop');
-  setText(ctxPop, '[data-k="valCacheHit"]', v.cacheHitPct + '%');
-  setText(ctxPop, '[data-k="usedPct"]', v.compactBadge ? (v.usedPct + ' · ' + v.compactBadge) : v.usedPct);
-  setText(ctxPop, '[data-k="usedFrac"]', v.usedFrac);
+  setText(ctxPop, '[data-k="valCacheHit"]', v.cacheHitText);
+  setText(ctxPop, '[data-k="usedPct"]', v.summaryPctText);
+  setText(ctxPop, '[data-k="usedFrac"]', v.summaryFracText);
   setText(ctxPop, '[data-k="turn0K"]', v.turn0K);
   setText(ctxPop, '[data-k="readK"]', v.readK);
   setText(ctxPop, '[data-k="thinkK"]', v.thinkK);
@@ -1840,7 +1868,7 @@ export function renderPreviewHtml(sampleData) {
   setText(ctxPop, '[data-k="genTiming"]', v.t.ttft + ' ' + v.timingVal);
   setText(ctxPop, '[data-k="genSpeed"]', v.speedVal);
   ctxPop.querySelector('[data-el="genRow"]').hidden = !v.hasRequestMetrics;
-  ctxPop.querySelector('[data-el="cacheIcon"]').innerHTML = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 6.5 4.8 9.2 10 3"/></svg>';
+  ctxPop.querySelector('[data-el="cacheIcon"]').innerHTML = v.hasCacheData ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 6.5 4.8 9.2 10 3"/></svg>' : '';
   ctxPop.querySelector('[data-el="segTurn0"]').style.width = v.segTurn0W;
   ctxPop.querySelector('[data-el="segRead"]').style.width = v.segReadW;
   ctxPop.querySelector('[data-el="segThink"]').style.width = v.segThinkW;

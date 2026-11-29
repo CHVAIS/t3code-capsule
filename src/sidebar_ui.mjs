@@ -183,6 +183,9 @@ export const SIDEBAR_CSS = `
   .sidebar-root[data-context-tone="error"] #used-pct { color: #e06c75; font-weight: 600; }
   .sidebar-root[data-context-tone="compacted"] #used-pct { color: #4ea84e; font-weight: 600; }
   .sidebar-root[data-context-tone="compacting"] #used-pct { color: #d4940a; font-weight: 600; }
+  .sidebar-root[data-context-tone="compacted"] .used-pct > [data-i18n="used"],
+  .sidebar-root[data-context-tone="compacting"] .used-pct > [data-i18n="used"] { display: none; }
+  .sidebar-root[data-context-tone="compacted"] .progress-track { background: rgba(78, 168, 78, 0.22); }
   .used-fraction { margin-left: auto; white-space: nowrap; font-size: 13.5px; color: var(--muted-foreground, #71717a); font-variant-numeric: tabular-nums; }
   .progress-track { position: relative; width: 100%; height: 4px; background: rgba(142,142,147,.24); border-radius: 999px; display: flex; gap: 1.5px; overflow: hidden; margin-bottom: 8px; }
   .seg { height: 100%; border-radius: 999px; transition: width .25s ease; }
@@ -839,6 +842,7 @@ export function buildSidebarRuntimeCode() {
           + (clamped > 0 ? '<circle cx="9" cy="9" r="6.5" fill="none" stroke="' + color + '" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + (c * (1 - clamped)).toFixed(2) + '"/>' : '')
           + '</svg>';
       }
+      if (status === 'idle') return '';
       if (status === 'cold') return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#e06c75" stroke-width="2" stroke-linecap="round"><line x1="2.2" y1="2.2" x2="9.8" y2="9.8"/><line x1="9.8" y1="2.2" x2="2.2" y2="9.8"/></svg>';
       if (status === 'warning') return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#d4940a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="4.8"/><polyline points="6 3.5 6 6 7.8 7.2"/></svg>';
       return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 6.5 4.8 9.2 10 3"/></svg>';
@@ -953,13 +957,13 @@ export function buildSidebarRuntimeCode() {
         const cacheMeterFill = q('#cache-meter-fill');
         const cacheKEl = q('#val-cache-hit-k');
         if (cachePctEl) {
-          cachePctEl.textContent = v.cacheHitPct + '%';
+          cachePctEl.textContent = v.cacheHitText;
           cachePctEl.style.color = v.cacheStatus === 'cold' ? '#e06c75' : v.cacheStatus === 'warning' ? '#d4940a' : '';
           cachePctEl.style.textDecoration = v.cacheStatus === 'cold' ? 'line-through' : 'none';
           cachePctEl.style.opacity = v.cacheStatus === 'cold' ? '0.65' : '1';
         }
         const coldSec = Math.max(2, Number(prefs.cacheColdMin || 4)) * 60;
-        const cacheProg = v.ctx > 0 ? Math.min(1, v.idleSec / coldSec) : 0;
+        const cacheProg = v.hasCacheData ? Math.min(1, v.idleSec / coldSec) : 0;
         const cacheColor = v.cacheStatus === 'cold' ? '#e06c75' : v.cacheStatus === 'warning' ? '#d4940a' : '#4ea84e';
         const cInd = ['ring', 'bar'].includes(prefs.cacheIndicator) ? prefs.cacheIndicator : 'icon';
         if (cacheIconEl) cacheIconEl.innerHTML = cacheStatusIcon(v.cacheStatus, cInd, cacheProg, cacheColor);
@@ -973,8 +977,8 @@ export function buildSidebarRuntimeCode() {
         if (cacheKEl) cacheKEl.textContent = v.cacheCountdown || '';
 
         // Context breakdown
-        q('#used-pct').textContent = v.compactBadge ? (v.usedPct + ' · ' + v.compactBadge) : v.usedPct;
-        q('#used-fraction').textContent = v.usedFrac;
+        q('#used-pct').textContent = v.summaryPctText;
+        q('#used-fraction').textContent = v.summaryFracText;
         q('#seg-turn0').style.width = v.segTurn0W;
         q('#seg-read').style.width = v.segReadW;
         q('#seg-think').style.width = v.segThinkW;
@@ -983,16 +987,10 @@ export function buildSidebarRuntimeCode() {
         q('#val-read-k').textContent = v.readK;
         q('#val-think-k').textContent = v.thinkK;
         q('#val-out-k').textContent = v.writeK;
-        const hasMax = v.maxCtx > 0;
-        const turn0 = Number(data?.turn0Tokens) || 0;
-        const think = Number(data?.totalThinkingTokens) || 0;
-        const write = Number(data?.totalOutputTokens) || 0;
-        const read = Number.isFinite(Number(data?.readTokens)) ? Math.max(0, Number(data.readTokens)) : Math.max(0, v.ctx - turn0 - think - write);
-        const pctOf = val => (hasMax ? Math.round((val / v.maxCtx) * 100) + '%' : (v.ctx === 0 ? '0%' : '--%'));
-        q('#val-turn0-pct').textContent = pctOf(turn0);
-        q('#val-read-pct').textContent = pctOf(read);
-        q('#val-think-pct').textContent = pctOf(think);
-        q('#val-out-pct').textContent = pctOf(write);
+        q('#val-turn0-pct').textContent = v.turn0Pct;
+        q('#val-read-pct').textContent = v.readPct;
+        q('#val-think-pct').textContent = v.thinkPct;
+        q('#val-out-pct').textContent = v.writePct;
 
         // Request metrics
         const genBlock = q('[data-generation-block]');

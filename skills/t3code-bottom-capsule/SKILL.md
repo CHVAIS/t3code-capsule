@@ -22,7 +22,7 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 1. **Zero-Intrusive External CDP Sidecar (No `asar` Patching, Zero `node_modules`)**:
    - Do **not** modify `app.asar` or `server.asar` (survives T3 Code auto-updates) and install **zero** npm dependencies.
    - Use pure Node.js `>=22.5` built-ins (`node:sqlite`, `WebSocket`, `fetch`, `node:http`, `node:crypto`) to attach to T3 Code via Chrome DevTools Protocol (`DevToolsActivePort`) and inject isolated **Shadow DOM** hosts for both composer bottom strips (`#t3-capsule-host`) and the right-side `agy-capsule` sidebar (`#t3-capsule-sidebar-host`).
-2. **Simultaneous 5-Metric Bottom Bar + Topbar Fallback + Nested Popovers (`UI_VERSION = 15`)**:
+2. **Simultaneous 5-Metric Bottom Bar + Topbar Fallback + Nested Popovers (`UI_VERSION = 16`)**:
    - Keep T3 Code's native model selector untouched on the left, followed immediately by two interactive pills:
      - **Context, Cache & Speed Pill (`XX% · cache XX% ✓ · ● XX.X tok/s`)**: Shows Context %, Cache hit % & freshness status inline; nested hover/click popover shows `cache XX%` (fresh/warning/cold), `used / max` tokens, 4-segment breakdown bar (`turn0`, `read`, `think`, `write`), and `TTFT–duration` + `tok/s` (holding speed tier color for 15s after completion when `speedEffects !== false`).
      - **Quota Pill (`5h XX%` + `weekly XX%`)**: Matches the active model's pool (`Gemini`, `Claude`, `Codex`) on the bar; nested hover/click popover shows active account label, model pools with `5 hours` / `weekly` SVG rings or bars & reset countdowns, and any `Cooldown (other accounts)` entries.
@@ -32,7 +32,7 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
    - **设置**: Live visual preference editor synced via HTTP `GET/POST /api/settings` (and CDP `pendingSettingsPatch` fallback), persisting validated UI keys into `config.json` (`cacheWarnMin`/`cacheColdMin` bounds, `autoCompactEnabled`/`autoCompactThresholdPct` `50..95`, and `showWeeklyInCompact` enforced; transport/secret keys filtered out of HTTP patches).
    - **模型**: Live T3 provider account & model switcher reading `providerStatuses` + `onProviderModelSelect` from T3 Code's React Fiber, plus interactive elemental effort & Orchestrator preview.
 4. **Draft-Preserving Auto-Compaction (`>= 85%`)**:
-   - `createAutoCompactController` in `src/injector.mjs` monitors `contextTokens / maxContextTokens`, thread activity, and post-compaction epochs (`compactionRunning` + `compactedAwaitingNextTurn` from `state*.sqlite` and `conversations/<id>.db`), triggering `globalThis.__t3CapsuleDeck.triggerCompact(threadId)` (via React Fiber `onCompactContext`) only when idle & settled (`settleMs`), leaving composer draft text untouched and preventing repeat triggers in the same epoch.
+   - `createAutoCompactController` in `src/injector.mjs` monitors `contextTokens / maxContextTokens`, thread activity, and post-compaction epochs (`compactionRunning` + `compactedAwaitingNextTurn` from `state*.sqlite` and `conversations/<id>.db`), triggering `globalThis.__t3CapsuleDeck.triggerCompact(threadId)` (via React Fiber `onCompactContext`) only when idle & settled (`settleMs`), leaving composer draft text untouched and preventing repeat triggers in the same epoch. While `compactedAwaitingNextTurn` is true, UI displays `compacted ✓` / `已压缩 ✓` (`next turn · was XX%` / `下轮更新 · 原 XX%`) with cleared breakdown segments and `--%` cache instead of stale pre-compaction percentages; `telemetry.mjs` keeps raw `contextTokens` intact for `lockedAtTokens` and clears `compactedAwaitingNextTurn` immediately via `hasPostCompactionTurn` once the first post-checkpoint `gen_metadata` turn arrives.
 
 ---
 
@@ -99,4 +99,4 @@ Canonical repository: `https://github.com/CHVAIS/t3code-capsule` (local Windows 
 - **Verification & Doctor**:
   - `node test/verify.mjs` (set `T3_CAPSULE_TEST_THREAD_ID=<uuid>` for live DB checks; cleans up `.tmp-test`).
   - `node scripts/doctor.mjs` (and `GET http://127.0.0.1:47831/api/doctor`, `/api/status`, `/api/settings`, `/api/usage`).
-  - Via T3 CDP: confirm `globalThis.__t3CapsuleDeck?.readState().version === 15`.
+  - Via T3 CDP: confirm `globalThis.__t3CapsuleDeck?.readState().version === 16`.

@@ -473,6 +473,7 @@ export function readAntigravityConversationDb(dbPath) {
     ? Math.max(latest.lastStepIndex ?? -1, ...(latest.stepIndices || [-1]))
     : -1;
   const compactedAwaitingNextTurn = turns.length > 0 && latestCpIdx > latestTurnMaxStep;
+  const hasPostCompactionTurn = latestCpIdx >= 0 && latestTurnMaxStep > latestCpIdx;
 
   let rawOut = 0;
   let rawThink = 0;
@@ -558,6 +559,7 @@ export function readAntigravityConversationDb(dbPath) {
     turnMetrics,
     hasActiveStep,
     compactedAwaitingNextTurn,
+    hasPostCompactionTurn,
   };
 
   dbCache.set(dbPath, { sig, result });
@@ -1065,7 +1067,11 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
     ...snap,
     isRunning: Boolean(mapping.isRunning || (isPrimary && snap.hasActiveStep) || mapping.compactionRunning),
     compactionRunning: Boolean(mapping.compactionRunning),
-    compactedAwaitingNextTurn: Boolean(mapping.compactedAwaitingNextTurn || snap.compactedAwaitingNextTurn),
+    compactedAwaitingNextTurn: snap.compactedAwaitingNextTurn
+      ? true
+      : (isPrimary && snap.hasPostCompactionTurn)
+        ? false
+        : Boolean(mapping.compactedAwaitingNextTurn),
     source: 'antigravity-db',
   });
 

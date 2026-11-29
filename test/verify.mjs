@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { UI_VERSION, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
+import { runInNewContext } from 'node:vm';
+import { UI_VERSION, buildPresentationCode, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
 import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
 import {
   DEFAULT_CONFIG,
@@ -624,8 +625,194 @@ try {
     console.log('[PASS] Non-UUID thread extraction & multi-attempt DB fallback verified');
   }
 
+  // 5d. Post-compaction lifecycle & UI presentation verification
+  {
+    const pbVarint = value => {
+      let v = BigInt(value);
+      const out = [];
+      while (v >= 0x80n) {
+        out.push(Number((v & 0x7fn) | 0x80n));
+        v >>= 7n;
+      }
+      out.push(Number(v));
+      return Buffer.from(out);
+    };
+    const pbFieldVarint = (fn, n) => Buffer.concat([pbVarint((fn << 3) | 0), pbVarint(n)]);
+    const pbFieldBytes = (fn, buf) => Buffer.concat([pbVarint((fn << 3) | 2), pbVarint(buf.length), buf]);
+    const makeGenBlob = ({ uncachedIn, cachedIn, maxCtx, lastStepIndex, stepIndices }) => {
+      const usagePb = Buffer.concat([
+        pbFieldVarint(2, uncachedIn),
+        pbFieldVarint(5, cachedIn),
+      ]);
+      const m10Pb = pbFieldVarint(4, maxCtx);
+      const m9Pb = pbFieldBytes(10, m10Pb);
+      const kvPb = Buffer.concat([
+        pbFieldBytes(1, Buffer.from('last_step_index', 'utf8')),
+        pbFieldBytes(2, Buffer.from(String(lastStepIndex), 'utf8')),
+      ]);
+      const m1Pb = Buffer.concat([
+        pbFieldBytes(4, usagePb),
+        pbFieldBytes(9, m9Pb),
+        pbFieldBytes(20, kvPb),
+      ]);
+      return Buffer.concat([
+        pbFieldBytes(1, m1Pb),
+        ...stepIndices.map(s => pbFieldVarint(2, s)),
+      ]);
+    };
+
+    const compactUd = join(TMP_ROOT, 'compact-lifecycle-ud');
+    mkdirSync(compactUd, { recursive: true });
+    writeFileSync(join(compactUd, 'settings.json'), JSON.stringify({
+      providerInstances: {
+        antigravity: { driver: 'antigravity', displayName: '1_test', enabled: true },
+      },
+    }), 'utf8');
+
+    const tid = '33333333-3333-4333-8333-333333333333';
+    const nativeId = '44444444-4444-4444-8444-444444444444';
+    const stateDb = new DatabaseSync(join(compactUd, 'statev2.sqlite'));
+    stateDb.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT, provider_instance_id TEXT, active_provider_thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, provider_instance_id TEXT, provider_thread_id TEXT, status TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_run_attempts (thread_id TEXT, provider_instance_id TEXT, provider_thread_id TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, provider_thread_id TEXT, provider_instance_id TEXT, driver TEXT, status TEXT, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, payload_json TEXT, token_usage_json TEXT, used_tokens INTEGER, max_tokens INTEGER, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+    `);
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)').run(
+      tid, 'antigravity', 'antigravity', `provider-thread:provider:antigravity:native-thread:${nativeId}`
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      'run:1', tid, 1, 'antigravity', 'antigravity', `provider-thread:provider:antigravity:native-thread:${nativeId}`, 'completed',
+      JSON.stringify({ modelSelection: { model: 'gemini-4-hydrogen' } })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_run_attempts VALUES (?, ?, ?, ?)').run(
+      tid, 'antigravity', `provider-thread:provider:antigravity:native-thread:${nativeId}`,
+      JSON.stringify({ nativeThreadId: nativeId, providerInstanceId: 'antigravity' })
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?, ?, ?)').run(
+      tid, `provider-thread:provider:antigravity:native-thread:${nativeId}`, 'antigravity', 'antigravity', 'active', '2026-11-29T08:43:35.000Z'
+    );
+    stateDb.prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      tid, 'run:2', 2000002, 'compaction', 'completed', '2026-11-29T08:43:35.806Z', '{}'
+    );
+    stateDb.close();
+
+    const convDir = join(compactUd, 'providers', 'antigravity', antigravityProfileHash('antigravity'), 'antigravity-acp', 'conversations');
+    mkdirSync(convDir, { recursive: true });
+    const convDbPath = join(convDir, `${nativeId}.db`);
+
+    let stampMs = Date.now();
+    const convDb = new DatabaseSync(convDbPath);
+    convDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);');
+    convDb.prepare('INSERT INTO steps VALUES (0, 14, 3, NULL), (1, 15, 3, NULL), (2, 23, 3, NULL)').run();
+    convDb.prepare('INSERT INTO gen_metadata VALUES (0, ?)').run(makeGenBlob({
+      uncachedIn: 20_000,
+      cachedIn: 400_000,
+      maxCtx: 512_000,
+      lastStepIndex: 0,
+      stepIndices: [1],
+    }));
+    convDb.close();
+    stampMs += 2000;
+    utimesSync(convDbPath, new Date(stampMs), new Date(stampMs));
+
+    const s1 = inspectThread(tid, compactUd);
+    assert.equal(s1.compactedAwaitingNextTurn, true);
+    assert.equal(s1.hasPostCompactionTurn, false);
+    assert.equal(s1.contextTokens, 420_000);
+
+    // Stage 2: First post-checkpoint gen_metadata recorded before statev2 logs assistant_message
+    const convDb2 = new DatabaseSync(convDbPath);
+    convDb2.prepare('INSERT INTO steps VALUES (3, 14, 3, NULL), (4, 15, 3, NULL)').run();
+    convDb2.prepare('INSERT INTO gen_metadata VALUES (1, ?)').run(makeGenBlob({
+      uncachedIn: 47_000,
+      cachedIn: 0,
+      maxCtx: 512_000,
+      lastStepIndex: 3,
+      stepIndices: [4],
+    }));
+    convDb2.close();
+    stampMs += 2000;
+    utimesSync(convDbPath, new Date(stampMs), new Date(stampMs));
+
+    const s2 = inspectThread(tid, compactUd);
+    assert.equal(s2.compactedAwaitingNextTurn, false);
+    assert.equal(s2.hasPostCompactionTurn, true);
+    assert.equal(s2.contextTokens, 47_000);
+
+    // Stage 3: Second checkpoint returns to compacted-awaiting-next-turn state
+    const convDb3 = new DatabaseSync(convDbPath);
+    convDb3.prepare('INSERT INTO steps VALUES (5, 14, 3, NULL), (6, 23, 3, NULL)').run();
+    convDb3.close();
+    stampMs += 2000;
+    utimesSync(convDbPath, new Date(stampMs), new Date(stampMs));
+
+    const s3 = inspectThread(tid, compactUd);
+    assert.equal(s3.compactedAwaitingNextTurn, true);
+    assert.equal(s3.hasPostCompactionTurn, false);
+
+    // Presentation check for compacted pending vs normal turn
+    const uiCtx = { globalThis: {} };
+    runInNewContext(buildPresentationCode(), uiCtx);
+    const ui = uiCtx.globalThis.__t3CapsuleUI;
+
+    const zhCompacted = ui.computeView({
+      contextTokens: 417_477,
+      maxContextTokens: 512_000,
+      cachedIn: 415_133,
+      compactedAwaitingNextTurn: true,
+      lastStepEpochMs: Date.now(),
+      prefs: { language: 'zh-CN' },
+    });
+    assert.equal(zhCompacted.pillCtxText, '已压缩 ✓');
+    assert.equal(zhCompacted.summaryPctText, '已压缩 ✓');
+    assert.equal(zhCompacted.summaryFracText, '下轮更新 · 原 82%');
+    assert.equal(zhCompacted.segTurn0W, '0%');
+    assert.equal(zhCompacted.segReadW, '0%');
+    assert.equal(zhCompacted.segThinkW, '0%');
+    assert.equal(zhCompacted.segOutW, '0%');
+    assert.equal(zhCompacted.turn0K, '—');
+    assert.equal(zhCompacted.readK, '—');
+    assert.equal(zhCompacted.thinkK, '—');
+    assert.equal(zhCompacted.writeK, '—');
+    assert.equal(zhCompacted.turn0Pct, '--%');
+    assert.equal(zhCompacted.readPct, '--%');
+    assert.equal(zhCompacted.thinkPct, '--%');
+    assert.equal(zhCompacted.writePct, '--%');
+    assert.equal(zhCompacted.hasCacheData, false);
+    assert.equal(zhCompacted.pillCacheVal, '--%');
+    assert.equal(zhCompacted.cacheHitText, '--%');
+    assert.equal(zhCompacted.cacheStatus, 'idle');
+
+    const enCompacted = ui.computeView({
+      contextTokens: 417_477,
+      maxContextTokens: 512_000,
+      cachedIn: 415_133,
+      compactedAwaitingNextTurn: true,
+      prefs: { language: 'en' },
+    });
+    assert.equal(enCompacted.pillCtxText, 'compacted ✓');
+    assert.equal(enCompacted.summaryFracText, 'next turn · was 82%');
+
+    const postTurn = ui.computeView({
+      contextTokens: 47_046,
+      maxContextTokens: 512_000,
+      cachedIn: 0,
+      compactedAwaitingNextTurn: false,
+      prefs: { language: 'zh-CN' },
+    });
+    assert.equal(postTurn.pillCtxText, '9%');
+    assert.equal(postTurn.summaryPctText, '9%');
+    assert.equal(postTurn.hasCacheData, true);
+    assert.equal(postTurn.cacheHitText, '0%');
+    console.log('[PASS] Post-compaction lifecycle & UI presentation verified');
+  }
+
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 15);
+  assert.equal(UI_VERSION, 16);
+  assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
   assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
   assert.ok(RESTART_COOLDOWN_MS >= 10 * 60_000, 'auto-restart must be rate-limited to avoid loops');
   assert.ok(SHORTCUT_RECHECK_MS > 0 && SHORTCUT_RECHECK_MS <= 10 * 60_000, 'shortcut flags must be re-checked periodically');
