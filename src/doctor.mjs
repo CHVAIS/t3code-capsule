@@ -12,8 +12,10 @@ import {
   resolveT3StateDbPath,
   resolveT3UserDataDir,
   resolveT3WindowsExecutable,
+  resolveUsageDirectories,
 } from './paths.mjs';
 import { readAsarPackageVersion, resolveT3SqliteTables } from './t3_adapter.mjs';
+import { getAntigravityDbHealth } from './telemetry.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -262,6 +264,11 @@ export async function runDoctor({
   const sqlite = inspectSqlite(userDataDir);
   const domFiber = liveDomDiag || (cdp.status === 'ok' ? await inspectDomViaCdp(cdp.firstPageWsUrl) : null);
   const bridgeQuota = checkBridgeHttp ? await inspectBridgeQuota(config) : null;
+  const usageDirs = resolveUsageDirectories(userDataDir, config?.usageScope || 't3');
+  const dbHealth = getAntigravityDbHealth();
+  const health = dbHealth
+    || (sqlite.status !== 'ok' && usageDirs.length === 0 ? { code: 'S3' } : null)
+    || (domFiber && domFiber.ok === false ? { code: domFiber.attached ? 'F3' : 'F4' } : null);
 
   const nodeOk = isNodeSupported(process.versions?.node);
   const ok = Boolean(
@@ -276,6 +283,7 @@ export async function runDoctor({
     platform: process.platform,
     nodeVersion: process.versions?.node || '',
     nodeSupported: nodeOk,
+    health,
     checks: {
       install,
       shortcuts,
@@ -283,6 +291,7 @@ export async function runDoctor({
       sqlite,
       domFiber,
       bridgeQuota,
+      usageDirCount: usageDirs.length,
     },
   };
 }

@@ -1,6 +1,13 @@
 // Right-side agy-capsule sidebar stylesheet, HTML template, and runtime controller.
 // Runs safely inside a ShadowRoot while inheriting T3 Code's :root CSS tokens.
+import { createMotionThemes } from './motion_themes.mjs';
 import { buildUsageUiCode } from './usage_history.mjs';
+
+const FX_ICON_SVG = {
+  prism: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.2 8H4.6"/><path d="M7.6 4.4L10.6 8L7.6 11.6L4.6 8Z"/><path d="M11.6 4.8H14.8M11.9 8H14.8M11.6 11.2H14.8"/></svg>',
+  gravity: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.05" fill="currentColor" stroke="none"/><path d="M3.4 4.8A5.6 5.6 0 0 1 11.2 3.4"/><circle cx="11.6" cy="3.8" r="1.1" fill="currentColor" stroke="none"/><path d="M12.6 11.2A5.6 5.6 0 0 1 4.8 12.6"/><circle cx="4.4" cy="12.2" r="1.1" fill="currentColor" stroke="none"/></svg>',
+  semicircle: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="12.2" r="1.8" fill="currentColor" stroke="none"/><circle cx="2.2" cy="8.7" r="1.12"/><circle cx="4.5" cy="5.8" r="1.12"/><circle cx="8" cy="4.7" r="1.12"/><circle cx="11.5" cy="5.8" r="1.12"/><circle cx="13.8" cy="8.7" r="1.12"/></svg>',
+};
 
 export const CAPSULE_LOGO_SVG = `<svg viewBox="0 0 128 128" width="16" height="16" fill="none" aria-hidden="true">
   <rect x="14" y="14" width="100" height="100" rx="22" fill="#1E1B2E" stroke="#8B5CF6" stroke-width="6"/>
@@ -506,6 +513,26 @@ export const SIDEBAR_CSS = `
   .fx-pv-knob { position: absolute; top: 1px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transform: translateX(-50%); transition: left .16s ease; }
   .fx-pv-track[data-shape="claude"] .fx-pv-knob { width: 14px; border-radius: 4px; }
   .fx-pv-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.55); transform: translate(-50%,-50%); pointer-events: none; }
+  .fx-sub-card { padding: 8px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.22)) 65%, transparent); background: color-mix(in srgb, var(--foreground, #18181b) 1.5%, transparent); display: flex; flex-direction: column; gap: 6px; }
+  .fx-sub-card[hidden] { display: none; }
+  .fx-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .fx-sub-label { font-size: 11.5px; color: var(--muted-foreground, #71717a); }
+  .fx-swatch-group { display: flex; flex-wrap: wrap; gap: 4px; }
+  .fx-swatch { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.28)) 70%, transparent); background: transparent; color: var(--muted-foreground, #71717a); font: inherit; font-size: 11.5px; cursor: pointer; }
+  .fx-swatch[data-active="true"] { border-color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 18%, transparent); color: var(--foreground, #18181b); font-weight: 600; }
+  .fx-check-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--foreground, #18181b); cursor: pointer; }
+  .fx-checklist { display: flex; flex-direction: column; gap: 3px; max-height: 155px; overflow-y: auto; padding: 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.2)) 70%, transparent); margin-top: 2px; }
+  .fx-checklist[hidden] { display: none; }
+  .fx-chk-item { display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+  .fx-chk-item:hover { background: color-mix(in srgb, var(--foreground, #18181b) 5%, transparent); }
+  .stats-alert-card { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, #e06c75 45%, transparent); background: color-mix(in srgb, #e06c75 10%, transparent); font-size: 12px; }
+  .stats-alert-card[data-mode="queue"] { border-color: color-mix(in srgb, #d4940a 45%, transparent); background: color-mix(in srgb, #d4940a 10%, transparent); }
+  .stats-alert-card[hidden] { display: none; }
+  .stats-alert-hdr { font-weight: 600; color: var(--foreground, #18181b); margin-bottom: 2px; }
+  .stats-alert-diag { font-size: 11px; opacity: .78; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+  .health-banner { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, #e0a030 50%, transparent); background: color-mix(in srgb, #e0a030 10%, transparent); font-size: 12px; }
+  .health-banner[hidden] { display: none; }
+  .health-banner-hdr { font-weight: 600; color: var(--foreground, #18181b); margin-bottom: 3px; }
 `;
 
 export const SIDEBAR_HTML = `
@@ -521,6 +548,15 @@ export const SIDEBAR_HTML = `
       </div>
 
       <div class="panel sidebar-view" id="sidebar-stats" role="tabpanel" aria-labelledby="sidebar-tab-stats">
+        <div class="health-banner" id="health-banner" hidden>
+          <div class="health-banner-hdr" id="health-banner-hdr"></div>
+          <div id="health-banner-body"></div>
+        </div>
+        <div class="stats-alert-card" id="stats-alert-card" hidden>
+          <div class="stats-alert-hdr" id="stats-alert-hdr"></div>
+          <div id="stats-alert-detail"></div>
+          <div class="stats-alert-diag" id="stats-alert-diag"></div>
+        </div>
         <div class="stats-layout">
           <section class="stats-context">
             <div class="cache-bar" id="row-cached">
@@ -639,6 +675,15 @@ export const SIDEBAR_HTML = `
           <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showCacheWarnings}</div>
         </div>
         ${renderCheckCard({ id: 'opt-ctx-warn', key: 'showContextWarnings', checked: true })}
+        ${renderCheckCard({ id: 'opt-req-errors', key: 'showRequestErrors', checked: true })}
+        <div class="setting-card setting-threshold-card" data-setting-card="showQueueWarnings" data-checked="true">
+          <div class="setting-head">
+            <label class="setting-check"><input id="opt-queue-warn" name="showQueueWarnings" type="checkbox" checked /><span data-i18n="showQueueWarnings"></span></label>
+            <div class="setting-thresholds">
+              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-queue-sec" name="queueWarnSec" type="number" min="1" max="999" value="30" /><span class="setting-num-unit">s</span></label>
+            </div>
+          </div>
+        </div>
         <div class="setting-card setting-threshold-card metric-setting" data-setting-card="autoCompactEnabled" data-checked="true">
           <div class="setting-head">
             <label class="setting-check"><input id="opt-auto-compact" name="autoCompactEnabled" type="checkbox" checked aria-describedby="help-auto-compact" /><span data-i18n="autoCompactEnabled"></span></label>
@@ -666,15 +711,82 @@ export const SIDEBAR_HTML = `
           <div class="fx-model-grid" id="fx-model-grid"></div>
           <div class="fx-effort-row" id="fx-effort-row" hidden></div>
         </div>
+        <div class="fx-sub-card">
+          <label class="fx-check-row" title="Restore native T3 Code model capsule"><span data-i18n="nativeModelCapsule"></span><input id="opt-native-model-capsule" name="modelEffortPicker" type="checkbox" /></label>
+          <label class="fx-check-row"><span data-i18n="hideModelTags"></span><input id="opt-hide-model-tags" name="hideModelTags" type="checkbox" /></label>
+          <label class="fx-check-row"><span data-i18n="hideDefaultEffort"></span><input id="opt-hide-default-effort" name="hideDefaultEffort" type="checkbox" /></label>
+          <label class="fx-check-row"><span data-i18n="showModelDots"></span><input id="opt-model-dots" name="showModelDots" type="checkbox" checked /></label>
+          <label class="fx-check-row"><span data-i18n="showEffortBar"></span><input id="opt-show-effort-bar" name="showEffortBar" type="checkbox" checked /></label>
+          <label class="fx-check-row"><span data-i18n="customizeModelList"></span><input id="opt-customize-models" name="customizeModelList" type="checkbox" /></label>
+          <div class="fx-checklist" id="fx-model-checklist" hidden></div>
+        </div>
         <div class="fx-card">
           <div class="fx-card-hdr"><span data-i18n="fxPreviewSection"></span></div>
-          <button type="button" class="fx-orch-stage" id="fx-orch-stage" aria-pressed="true"><span class="fx-orch-label">Orchestrator</span></button>
+          <button type="button" class="fx-orch-stage" id="fx-orch-stage" aria-pressed="true"><canvas id="fx-orch-canvas" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;"></canvas><span class="fx-orch-label" id="fx-orch-label">Orchestrator</span></button>
           <div class="fx-pv-rows" id="fx-pv-rows"></div>
         </div>
-        ${renderCheckCard({ id: 'opt-model-dots', key: 'showModelDots', checked: true })}
         ${renderPickCard('effortTheme', [['auto', 'themeAuto', 'Auto'], ['gemini', 'themeGemini', 'Gemini'], ['claude', 'themeClaude', 'Claude'], ['codex', 'themeCodex', 'Codex']])}
+        <div class="fx-sub-card">
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="geminiTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="geminiTheme" data-pick-value="physical"><span data-i18n="geminiPhysical"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="geminiTheme" data-pick-value="ribbon"><span data-i18n="geminiRibbon"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="geminiTheme" data-pick-value="nebula"><span data-i18n="geminiNebula"></span></button>
+            </div>
+          </div>
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="claudeTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="claudeTheme" data-pick-value="matrix"><span data-i18n="claudeMatrix"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="claudeTheme" data-pick-value="bars"><span data-i18n="claudeBars"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="claudeTheme" data-pick-value="spark"><span data-i18n="claudeSpark"></span></button>
+            </div>
+          </div>
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="codexTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="codexTheme" data-pick-value="nebula"><span data-i18n="codexNebula"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="codexTheme" data-pick-value="beam"><span data-i18n="codexBeam"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="codexTheme" data-pick-value="orb"><span data-i18n="codexOrb"></span></button>
+            </div>
+          </div>
+        </div>
         ${renderPickCard('effortMotion', [['fast', 'motionFast', 'Fast'], ['full', 'motionFull', 'Slow']])}
         ${renderPickCard('effortTicks', [['highlight', 'ticksHighlight', 'Bright'], ['dim', 'ticksDim', 'Dim'], ['hidden', 'ticksHidden', 'Hidden']])}
+        ${renderPickCard('orchestratorMode', [['follow', 'orchModeFollow', 'Follow'], ['dock', 'orchModeDock', 'Dock'], ['custom3d', 'orchModeCustom3d', '3D']])}
+        <div class="fx-sub-card" id="fx-orch-3d-card" hidden>
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="geminiTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="chamber"><span data-i18n="orch3dChamber"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="helix"><span data-i18n="orch3dHelix"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="orbital"><span data-i18n="orch3dOrbital"></span></button>
+            </div>
+          </div>
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="claudeTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="c-matrix"><span data-i18n="orch3dMatrix"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="c-louver"><span data-i18n="orch3dLouver"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="c-spark"><span data-i18n="orch3dSpark"></span></button>
+            </div>
+          </div>
+          <div class="fx-sub-row">
+            <span class="fx-sub-label" data-i18n="codexTheme"></span>
+            <div class="fx-swatch-group">
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="nebula"><span data-i18n="codexNebula"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="beam"><span data-i18n="codexBeam"></span></button>
+              <button type="button" class="fx-swatch" data-pick-setting="orchestrator3dStyle" data-pick-value="orb"><span data-i18n="codexOrb"></span></button>
+            </div>
+          </div>
+        </div>
+        ${renderPickCard('orchestratorIcon', [
+          ['prism', 'orchIconPrism', FX_ICON_SVG.prism],
+          ['gravity', 'orchIconGravity', FX_ICON_SVG.gravity],
+          ['semicircle', 'orchIconSemicircle', FX_ICON_SVG.semicircle],
+          ['none', 'orchIconNone', '—'],
+        ])}
       </section>
     </main>
   </div>
@@ -687,8 +799,11 @@ export function buildUsagePresentationCode() {
 export function buildSidebarRuntimeCode() {
   const cssJson = JSON.stringify(SIDEBAR_CSS);
   const htmlJson = JSON.stringify(SIDEBAR_HTML);
+  const iconsJson = JSON.stringify(FX_ICON_SVG);
 
   return `(() => {
+    const motionThemesApi = (${createMotionThemes.toString()})();
+    const FX_ICONS = ${iconsJson};
     const SIDEBAR_DICT = {
       en: {
         sidebarStats: 'Stats', sidebarSettings: 'Settings', sidebarFx: 'Models', sidebarNavigation: 'Sidebar pages',
@@ -710,14 +825,26 @@ export function buildSidebarRuntimeCode() {
         showRequestMetrics: 'Last request metrics', requestSectionTip: 'Shows TTFT-duration and tok/s of latest request.',
         showTurnMetrics: 'Turn metrics', turnLabel: 'Turn', turnReqsLabel: 'Reqs', turnReqsShort: 'Re',
         showCacheWarnings: 'Cache expiry alert', showContextWarnings: 'Context overload alert',
+        showRequestErrors: 'Request failure alert', showQueueWarnings: 'First-token wait alert',
         autoCompactEnabled: 'Auto-compact context',
         autoCompactTip: 'Automatically dispatches /compact once a turn finishes at or above this context % (preserves unsent draft text).',
         showSpeed: 'Generation speed', speedEffects: 'Speed dot effects',
         usageScope: 'Usage scope', scopeT3: 'T3 Code only', scopeAll: 'All local Antigravity',
         showUsageActivity: 'Token activity heatmap', showModelUsage: 'Usage by model chart',
         fxModelSwitcher: 'T3 Provider & Model', fxPreviewSection: 'Elemental Preview',
+        nativeModelCapsule: 'Revert to native model capsule',
+        hideModelTags: 'Hide model tags', hideDefaultEffort: 'Hide default effort',
+        customizeModelList: 'Customize model list', showEffortBar: 'Show effort bar',
         showModelDots: 'Elemental dots', effortTheme: 'Style', themeAuto: 'Auto', themeGemini: 'Gemini', themeClaude: 'Claude', themeCodex: 'Codex',
+        geminiTheme: 'Gemini style', geminiPhysical: 'Physical', geminiRibbon: 'Ribbon', geminiNebula: 'Nebula',
+        claudeTheme: 'Claude style', claudeMatrix: 'Matrix', claudeBars: 'Bars', claudeSpark: 'Spark',
+        codexTheme: 'Codex style', codexNebula: 'Nebula', codexBeam: 'Beam', codexOrb: 'Orb',
         effortMotion: 'Motion', motionFast: 'Fast', motionFull: 'Slow', effortTicks: 'Tier marks', ticksHighlight: 'Bright', ticksDim: 'Dim', ticksHidden: 'Hidden',
+        orchestratorMode: 'Orchestrator style', orchModeFollow: 'Follow', orchModeDock: 'Dock', orchModeCustom3d: '3D',
+        orch3dChamber: 'Chamber', orch3dHelix: 'Helix', orch3dOrbital: 'Orbital',
+        orch3dMatrix: 'Matrix', orch3dLouver: 'Louver', orch3dSpark: 'Spark',
+        orchestratorIcon: 'Orchestrator icon', orchIconPrism: 'Prism', orchIconGravity: 'Orbit', orchIconSemicircle: 'Seat', orchIconNone: 'None',
+        healthTitle: 'Diagnostics', healthS3: 'Conversation folder not found (S3). Stats may be incomplete.', healthS4: 'Failed to read conversation DB repeatedly (S4).',
         resetDay: '{n} d', resetHour: '{n} hr', resetMinute: '{n} min', resetMinuteOnly: '{n} min', resetJoin: ' ',
       },
       'zh-CN': {
@@ -740,14 +867,26 @@ export function buildSidebarRuntimeCode() {
         showRequestMetrics: '最近请求指标', requestSectionTip: '展示最近一次请求的 TTFT–总耗时与生成速度。',
         showTurnMetrics: '本轮统计', turnLabel: '本轮', turnReqsLabel: '请求', turnReqsShort: '请',
         showCacheWarnings: '缓存过期提醒', showContextWarnings: '上下文过载提醒',
+        showRequestErrors: '请求失败提醒', showQueueWarnings: '首字等待提醒',
         autoCompactEnabled: '上下文超限自动压缩',
         autoCompactTip: '本轮回复结束且上下文占比达到设定阈值时，自动无损执行 /compact（保留输入框草稿，绝不中途打断）。',
         showSpeed: '生成速度', speedEffects: '速度状态动效',
         usageScope: '统计范围', scopeT3: '仅 T3 Code', scopeAll: 'T3 + 本机 Antigravity',
         showUsageActivity: 'Token 活动热力图', showModelUsage: '按模型统计柱状图',
         fxModelSwitcher: 'T3 账号与模型切换', fxPreviewSection: '元素动效预览',
+        nativeModelCapsule: '退回原生模型胶囊',
+        hideModelTags: '隐藏模型标签', hideDefaultEffort: '隐藏默认强度',
+        customizeModelList: '定制模型列表', showEffortBar: '显示思考强度滑块',
         showModelDots: '模型元素圆点', effortTheme: '样式', themeAuto: '跟随模型', themeGemini: 'Gemini', themeClaude: 'Claude', themeCodex: 'Codex',
+        geminiTheme: 'Gemini 风格', geminiPhysical: '拟物', geminiRibbon: '流光', geminiNebula: '星云',
+        claudeTheme: 'Claude 风格', claudeMatrix: '点阵', claudeBars: '百叶窗', claudeSpark: '闪烁',
+        codexTheme: 'Codex 风格', codexNebula: '星云', codexBeam: '边界光', codexOrb: '光球',
         effortMotion: '动画速度', motionFast: '快速', motionFull: '慢速', effortTicks: '刻度点', ticksHighlight: '亮白', ticksDim: '暗淡', ticksHidden: '隐藏',
+        orchestratorMode: 'Orchestrator 样式', orchModeFollow: '跟随主题', orchModeDock: '底栏 Dock', orchModeCustom3d: '3D 定制',
+        orch3dChamber: '星仓', orch3dHelix: '双螺旋', orch3dOrbital: '轨道',
+        orch3dMatrix: '矩阵', orch3dLouver: '光栅', orch3dSpark: '星火',
+        orchestratorIcon: 'Orchestrator 图标', orchIconPrism: '棱镜', orchIconGravity: '引力', orchIconSemicircle: '座椅', orchIconNone: '无',
+        healthTitle: '运行诊断提醒', healthS3: '找不到对话数据目录（S3），统计可能为空。', healthS4: '连续多次读取对话库失败（S4），统计可能延迟。',
         resetDay: '{n}天', resetHour: '{n}小时', resetMinute: '{n}分', resetMinuteOnly: '{n}分钟', resetJoin: '',
       },
       'zh-TW': {
@@ -770,14 +909,26 @@ export function buildSidebarRuntimeCode() {
         showRequestMetrics: '最近請求指標', requestSectionTip: '展示最近一次請求的 TTFT–總耗時與生成速度。',
         showTurnMetrics: '本輪統計', turnLabel: '本輪', turnReqsLabel: '請求', turnReqsShort: '請',
         showCacheWarnings: '快取過期提醒', showContextWarnings: '上下文過載提醒',
+        showRequestErrors: '請求失敗提醒', showQueueWarnings: '首字等待提醒',
         autoCompactEnabled: '上下文超限自動壓縮',
         autoCompactTip: '本輪回覆結束且上下文佔比達到設定門檻時，自動無損執行 /compact（保留輸入框草稿，絕不中途打斷）。',
         showSpeed: '生成速度', speedEffects: '速度狀態動效',
         usageScope: '統計範圍', scopeT3: '僅 T3 Code', scopeAll: 'T3 + 本機 Antigravity',
         showUsageActivity: 'Token 活動熱力圖', showModelUsage: '按模型統計長條圖',
         fxModelSwitcher: 'T3 帳號與模型切換', fxPreviewSection: '元素動效預覽',
+        nativeModelCapsule: '退回原生模型膠囊',
+        hideModelTags: '隱藏模型標籤', hideDefaultEffort: '隱藏預設強度',
+        customizeModelList: '自訂模型清單', showEffortBar: '顯示思考強度滑塊',
         showModelDots: '模型元素圓點', effortTheme: '樣式', themeAuto: '跟隨模型', themeGemini: 'Gemini', themeClaude: 'Claude', themeCodex: 'Codex',
+        geminiTheme: 'Gemini 風格', geminiPhysical: '擬物', geminiRibbon: '流光', geminiNebula: '星雲',
+        claudeTheme: 'Claude 風格', claudeMatrix: '點陣', claudeBars: '百葉窗', claudeSpark: '閃爍',
+        codexTheme: 'Codex 風格', codexNebula: '星雲', codexBeam: '邊界光', codexOrb: '光球',
         effortMotion: '動畫速度', motionFast: '快速', motionFull: '慢速', effortTicks: '刻度點', ticksHighlight: '亮白', ticksDim: '暗淡', ticksHidden: '隱藏',
+        orchestratorMode: 'Orchestrator 樣式', orchModeFollow: '跟隨主題', orchModeDock: '底欄 Dock', orchModeCustom3d: '3D 自訂',
+        orch3dChamber: '星倉', orch3dHelix: '雙螺旋', orch3dOrbital: '軌道',
+        orch3dMatrix: '矩陣', orch3dLouver: '光柵', orch3dSpark: '星火',
+        orchestratorIcon: 'Orchestrator 圖示', orchIconPrism: '稜鏡', orchIconGravity: '引力', orchIconSemicircle: '座椅', orchIconNone: '無',
+        healthTitle: '執行診斷提醒', healthS3: '找不到對話資料夾（S3），統計可能為空。', healthS4: '連續多次讀取對話庫失敗（S4），統計可能延遲。',
         resetDay: '{n}天', resetHour: '{n}小時', resetMinute: '{n}分', resetMinuteOnly: '{n}分鐘', resetJoin: '',
       },
     };
@@ -950,6 +1101,27 @@ export function buildSidebarRuntimeCode() {
         const sDict = SIDEBAR_DICT[prefs.language] || SIDEBAR_DICT.en;
         rootEl.dataset.contextTone = v.contextTone || '';
 
+        const hb = q('#health-banner');
+        const hc = data?.health?.code || '';
+        if (hb) {
+          hb.hidden = !hc;
+          if (hc) {
+            q('#health-banner-hdr').textContent = (sDict.healthTitle || 'Diagnostics') + ' (' + hc + ')';
+            q('#health-banner-body').textContent = sDict['health' + hc] || hc;
+          }
+        }
+        const ac = q('#stats-alert-card');
+        if (ac) {
+          const av = v.alert || { visible: false, mode: 'none' };
+          ac.hidden = !av.visible;
+          ac.dataset.mode = av.mode;
+          if (av.visible) {
+            q('#stats-alert-hdr').textContent = av.heading || av.label || '';
+            q('#stats-alert-detail').textContent = av.detail || '';
+            q('#stats-alert-diag').textContent = av.diagnostic || '';
+          }
+        }
+
         // Cache row
         const cachePctEl = q('#val-cache-hit');
         const cacheIconEl = q('#dot-cached');
@@ -1121,8 +1293,10 @@ export function buildSidebarRuntimeCode() {
       function renderSettings() {
         const prefs = state.prefs || {};
         const setDict = SIDEBAR_DICT[prefs.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
-        for (const cb of qa('.settings input[type="checkbox"][name]')) {
-          const on = prefs[cb.name] === true;
+        for (const cb of qa('.settings input[type="checkbox"][name], .fx-section input[type="checkbox"][name]')) {
+          const on = cb.name === 'modelEffortPicker'
+            ? prefs.modelEffortPicker === false
+            : prefs[cb.name] === true;
           cb.checked = on;
           const card = cb.closest('[data-setting-card]');
           if (card) card.dataset.checked = String(on);
@@ -1130,6 +1304,8 @@ export function buildSidebarRuntimeCode() {
         for (const num of qa('.settings input[type="number"][name]')) {
           if (shadowRoot.activeElement !== num) num.value = String(prefs[num.name] ?? '');
         }
+        const card3d = q('#fx-orch-3d-card');
+        if (card3d) card3d.hidden = prefs.orchestratorMode !== 'custom3d';
         for (const sw of qa('[data-pick-setting]')) {
           const on = String(prefs[sw.dataset.pickSetting]) === String(sw.dataset.pickValue);
           sw.dataset.active = String(on);
@@ -1149,6 +1325,220 @@ export function buildSidebarRuntimeCode() {
         if (acPv) acPv.textContent = '≥ ' + (prefs.autoCompactThresholdPct ?? 85) + '% → /compact';
       }
 
+      const fxPreview = (() => {
+        const mt = motionThemesApi;
+        const stageBtn = q('#fx-orch-stage');
+        const orchCanvas = q('#fx-orch-canvas');
+        const orchLabel = q('#fx-orch-label');
+        const rowsHost = q('#fx-pv-rows');
+        if (!stageBtn || !orchCanvas || !rowsHost) return { setActive() {}, syncPrefs() {} };
+
+        const ROWS = ELEMENT_ROWS.map(r => ({
+          id: r.id,
+          label: r.label,
+          baseName: r.id === 'claude' ? 'Claude Opus 5.5' : r.id === 'codex' ? 'GPT-5.4 Codex' : r.id === 'flash' ? 'Gemini 3.8 Flash' : ('Gemini 4 ' + r.label),
+        }));
+        const TICK_STOPS = [0, 1 / 3, 2 / 3, 1];
+        const energyForPct = p => 0.14 + 0.86 * mt.clamp01(p);
+        let active = false;
+        let rafId = 0;
+        let lastNow = 0;
+        let targetPct = TICK_STOPS[2];
+        let smoothPct = targetPct;
+        let smoothEnergy = energyForPct(targetPct);
+        let dragging = false;
+        let selectedId = 'neon';
+        let orchOn = true;
+        let orchAnimP = 1;
+        let orchStart = 0;
+        let orchPhase = 0;
+        let fxClock = 0;
+        const flows = {};
+        const rowNodes = {};
+
+        const isReduced = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        const fitCanvas = (cvs, w, h) => {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const pw = Math.max(1, Math.round(w * dpr));
+          const ph = Math.max(1, Math.round(h * dpr));
+          if (cvs.width !== pw || cvs.height !== ph) { cvs.width = pw; cvs.height = ph; }
+          const ctx = cvs.getContext('2d');
+          if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          return ctx;
+        };
+
+        for (const r of ROWS) {
+          flows[r.id] = 0;
+          const row = document.createElement('div');
+          row.className = 'fx-pv-row';
+          row.dataset.selected = String(r.id === selectedId);
+          const nameBtn = document.createElement('button');
+          nameBtn.type = 'button';
+          nameBtn.className = 'fx-pv-row-name';
+          const dot = document.createElement('span');
+          dot.className = 'fx-pv-row-dot';
+          dot.style.background = mt.dotColorFor(r.baseName);
+          const lbl = document.createElement('span');
+          lbl.textContent = r.label;
+          nameBtn.append(dot, lbl);
+          nameBtn.addEventListener('click', () => {
+            selectedId = r.id;
+            syncDomMeta();
+            paintOnce(performance.now());
+          });
+
+          const track = document.createElement('div');
+          track.className = 'fx-pv-track';
+          const canvas = document.createElement('canvas');
+          canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;';
+          const ticks = TICK_STOPS.map(pos => {
+            const tk = document.createElement('span');
+            tk.className = 'fx-pv-tick';
+            tk.style.left = 'calc(8px + (100% - 16px) * ' + pos.toFixed(4) + ')';
+            return tk;
+          });
+          const knob = document.createElement('span');
+          knob.className = 'fx-pv-knob';
+          track.append(canvas, ...ticks, knob);
+          track.addEventListener('pointerdown', ev => {
+            if (ev.button !== 0) return;
+            const rect = track.getBoundingClientRect();
+            const raw = mt.clamp01((ev.clientX - (rect.left + 8)) / Math.max(1, rect.width - 16));
+            selectedId = r.id;
+            targetPct = Math.round(raw * 3) / 3;
+            dragging = false;
+            syncDomMeta();
+            paintOnce(performance.now());
+          });
+
+          row.append(nameBtn, track);
+          rowsHost.append(row);
+          rowNodes[r.id] = { row, track, canvas, ticks, knob, baseName: r.baseName };
+        }
+
+        const syncDomMeta = () => {
+          const prefs = state.prefs || {};
+          const themePref = prefs.effortTheme || 'auto';
+          const sel = ROWS.find(r => r.id === selectedId) || ROWS[0];
+          const eng = mt.resolveOrchestratorEngine(prefs, sel.baseName);
+          const pal = mt.resolvePalette(sel.baseName);
+          const coreRgb = pal.core.join(',');
+          const iconSvg = FX_ICONS[prefs.orchestratorIcon || 'prism'] || '';
+          stageBtn.dataset.shape = eng.style === 'dock' ? 'dock' : eng.shape;
+          stageBtn.setAttribute('aria-pressed', String(orchOn));
+          stageBtn.style.boxShadow = orchOn
+            ? '0 2px 12px -2px rgba(' + coreRgb + ',0.45), inset 0 0 0 1px rgba(255,255,255,0.16)'
+            : 'inset 0 0 0 1px rgba(' + coreRgb + ',0.24)';
+          if (orchLabel) orchLabel.innerHTML = iconSvg + '<span>Orchestrator</span>';
+          for (const r of ROWS) {
+            const n = rowNodes[r.id];
+            const fam = mt.resolveThemeFamily(n.baseName, themePref);
+            n.row.dataset.selected = String(r.id === selectedId);
+            n.track.dataset.shape = fam === 'claude' ? 'claude' : 'pill';
+            n.ticks.forEach((tk, i) => {
+              tk.hidden = prefs.effortTicks === 'hidden';
+              const reached = smoothPct + 0.02 >= TICK_STOPS[i];
+              tk.style.opacity = (prefs.effortTicks || 'highlight') === 'highlight' && reached ? '1' : '0.45';
+            });
+          }
+        };
+
+        const paintOnce = now => {
+          if (!active && !isReduced()) return;
+          const prefs = state.prefs || {};
+          const themePref = prefs.effortTheme || 'auto';
+          const gTheme = prefs.geminiTheme || 'physical';
+          const cTheme = prefs.claudeTheme || 'matrix';
+          const isFull = prefs.effortMotion === 'full';
+          const loopMul = isFull ? 0.74 : 1.25;
+          const dt = lastNow ? Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000)) : 0.016;
+          lastNow = now;
+          const lerpRate = isFull ? 4.2 : 15;
+          smoothPct += (targetPct - smoothPct) * (1 - Math.exp(-lerpRate * dt));
+          if (Math.abs(targetPct - smoothPct) < 0.0015) smoothPct = targetPct;
+          smoothEnergy += (energyForPct(targetPct) - smoothEnergy) * (1 - Math.exp(-lerpRate * dt));
+          if (orchStart > 0) {
+            const u = mt.clamp01((now - orchStart) / (isFull ? 520 : 220));
+            const e = mt.easeInOutCubic(u);
+            orchAnimP = orchOn ? e : (1 - e);
+            if (u >= 1) { orchAnimP = orchOn ? 1 : 0; orchStart = 0; }
+          }
+          orchPhase += dt * 1.2 * loopMul;
+          fxClock += dt * loopMul;
+
+          const sel = ROWS.find(r => r.id === selectedId) || ROWS[0];
+          const eng = mt.resolveOrchestratorEngine(prefs, sel.baseName);
+          const selPal = mt.resolvePalette(sel.baseName);
+          const ow = Math.max(120, Math.round(stageBtn.getBoundingClientRect().width || 240));
+          const oh = 28;
+          const oCtx = fitCanvas(orchCanvas, ow, oh);
+          if (oCtx) {
+            const reach = mt.easeOutCubic(mt.clamp01(orchAnimP * 1.18));
+            const bgReveal = mt.clamp01(orchAnimP * 1.45);
+            if (eng.kind === 'classic') {
+              mt.paintOrchestratorClassic(oCtx, { style: eng.style, primaryPal: selPal, w: ow, h: oh, reach, bgReveal, oPhase: orchPhase, clock: fxClock, energy: smoothEnergy, isLight: false, motion: prefs.effortMotion });
+            } else {
+              mt.paintOrchestrator3D(oCtx, { engineKey: eng.style, primaryPal: selPal, elementId: selPal.id, w: ow, h: oh, reach, bgReveal, impact: 0, impactU: 0, oPhase: orchPhase, clock: fxClock, energy: smoothEnergy, isLight: false, motion: prefs.effortMotion });
+            }
+          }
+
+          for (const r of ROWS) {
+            const n = rowNodes[r.id];
+            const fam = mt.resolveThemeFamily(n.baseName, themePref);
+            const pal = mt.resolvePalette(n.baseName, themePref);
+            flows[r.id] = (flows[r.id] || 0) + dt * mt.speedForElement(pal, smoothEnergy) * loopMul;
+            const tw = Math.max(96, Math.round(n.track.getBoundingClientRect().width || 180));
+            const th = 18;
+            const knobW = fam === 'claude' ? 14 : 16;
+            const knobX = knobW * 0.5 + 1 + (tw - knobW - 2) * smoothPct;
+            const fillW = Math.max(10, Math.min(tw, knobX + knobW * 0.35));
+            n.knob.style.left = knobX.toFixed(1) + 'px';
+            const rCtx = fitCanvas(n.canvas, tw, th);
+            if (rCtx) {
+              rCtx.clearRect(0, 0, tw, th);
+              rCtx.save();
+              mt.roundRectPath(rCtx, 0, 0, fillW, th, fam === 'claude' ? 5 : th * 0.5);
+              rCtx.clip();
+              if (fam === 'gemini') mt.paintGeminiSlider(rCtx, pal, gTheme, tw, th, flows[r.id], fxClock, smoothEnergy, { glass: true, glassStrength: 0.56 });
+              else if (fam === 'claude') mt.paintClaudeSlider(rCtx, pal, cTheme, tw, th, flows[r.id] * 0.72, fxClock, smoothEnergy, { fillBase: true, glass: true, glassStrength: 0.52 });
+              else mt.paintCodexSlider(rCtx, tw, th, flows[r.id], fxClock, smoothEnergy);
+              rCtx.restore();
+            }
+          }
+        };
+
+        const loop = now => {
+          if (!active || isReduced()) { rafId = 0; return; }
+          paintOnce(now);
+          rafId = requestAnimationFrame(loop);
+        };
+
+        stageBtn.addEventListener('click', () => {
+          orchOn = !orchOn;
+          orchStart = performance.now();
+          syncDomMeta();
+          paintOnce(performance.now());
+        });
+
+        return {
+          setActive(next) {
+            active = Boolean(next);
+            if (active && !rafId && !isReduced()) {
+              lastNow = performance.now();
+              syncDomMeta();
+              rafId = requestAnimationFrame(loop);
+            } else if (!active && rafId) {
+              cancelAnimationFrame(rafId);
+              rafId = 0;
+            }
+          },
+          syncPrefs() {
+            syncDomMeta();
+            if (active) paintOnce(performance.now());
+          },
+        };
+      })();
+
       function renderFx() {
         const prefs = state.prefs || {};
         const catalog = state.catalog;
@@ -1156,6 +1546,7 @@ export function buildSidebarRuntimeCode() {
         const modelGrid = q('#fx-model-grid');
         const effortRow = q('#fx-effort-row');
         const activeAcctLbl = q('#fx-active-acct');
+        const checklist = q('#fx-model-checklist');
 
         const instances = catalog?.instances || [];
         if (instances.length) {
@@ -1173,8 +1564,13 @@ export function buildSidebarRuntimeCode() {
 
           const activeModelSlug = (catalog.activeInstanceId === activeInst.instanceId) ? (catalog.activeModel || '') : '';
           const models = activeInst.models || [];
-          modelGrid.innerHTML = models.length
-            ? models.map(m => {
+          const hiddenSet = new Set(Array.isArray(prefs.hiddenModels) ? prefs.hiddenModels.map(s => String(s).toLowerCase()) : []);
+          const visibleModels = prefs.customizeModelList
+            ? models.filter(m => m.slug === activeModelSlug || (!hiddenSet.has(String(m.slug).toLowerCase()) && !hiddenSet.has(String(m.name).toLowerCase())))
+            : models;
+          const displayModels = visibleModels.length ? visibleModels : models;
+          modelGrid.innerHTML = displayModels.length
+            ? displayModels.map(m => {
                 const on = m.slug === activeModelSlug;
                 const dotCol = dotColorForModel(m.name || m.slug);
                 return '<button type="button" class="fx-model-row" data-model="' + m.slug.replace(/"/g, '&quot;') + '" data-active="' + on + '">'
@@ -1183,10 +1579,25 @@ export function buildSidebarRuntimeCode() {
               }).join('')
             : '<div class="usage-note">Open an existing composer in T3 Code to list models for this provider.</div>';
 
+          if (checklist) {
+            checklist.hidden = prefs.customizeModelList !== true || models.length === 0;
+            if (!checklist.hidden) {
+              checklist.innerHTML = models.map(m => {
+                const isShown = !hiddenSet.has(String(m.slug).toLowerCase()) && !hiddenSet.has(String(m.name).toLowerCase());
+                return '<label class="fx-chk-item"><input type="checkbox" data-hidden-model="' + m.slug.replace(/"/g, '&quot;') + '"' + (isShown ? ' checked' : '') + ' /><span>' + (m.name || m.slug) + '</span></label>';
+              }).join('');
+            }
+          }
+
           const curModelObj = models.find(m => m.slug === activeModelSlug) || models.find(m => m.effortOptions?.length);
           const opts = curModelObj?.effortOptions || [];
-          const curEffort = catalog.activeOptions?.thought_level || curModelObj?.currentValue || 'high';
+          const optId = curModelObj?.effortOptionId || 'thought_level';
+          const optMatch = Array.isArray(catalog.activeOptions)
+            ? catalog.activeOptions.find(o => o?.id === optId)?.value
+            : catalog.activeOptions?.[optId];
+          const curEffort = optMatch || curModelObj?.currentValue || 'high';
           effortRow.hidden = !opts.length;
+          effortRow.dataset.optId = optId;
           effortRow.innerHTML = opts.map(o => {
             const on = o.id === curEffort;
             return '<button type="button" class="fx-effort-pill" data-effort="' + o.id.replace(/"/g, '&quot;') + '" data-active="' + on + '">' + o.label + '</button>';
@@ -1194,41 +1605,10 @@ export function buildSidebarRuntimeCode() {
         } else {
           acctTabs.innerHTML = '';
           modelGrid.innerHTML = '<div class="usage-note">Focus a composer in T3 Code to inspect providers and switch models.</div>';
+          if (checklist) checklist.hidden = true;
           effortRow.hidden = true;
         }
-
-        // Elemental preview rows
-        const selRow = ELEMENT_ROWS.find(r => r.id === fxSelectedId) || ELEMENT_ROWS[0];
-        const stage = q('#fx-orch-stage');
-        if (stage) {
-          stage.setAttribute('aria-pressed', String(fxOrchOn));
-          stage.style.background = fxOrchOn
-            ? 'linear-gradient(90deg, ' + selRow.stops[0] + ', ' + selRow.stops[1] + ', ' + selRow.stops[2] + ')'
-            : 'color-mix(in srgb, var(--foreground, #18181b) 10%, transparent)';
-          stage.style.borderRadius = selRow.claude ? '8px' : '999px';
-        }
-        const rowsHost = q('#fx-pv-rows');
-        if (rowsHost) {
-          const pctStr = Math.round(fxPct * 100) + '%';
-          const ticksMode = prefs.effortTicks || 'highlight';
-          rowsHost.innerHTML = ELEMENT_ROWS.map(r => {
-            const sel = r.id === fxSelectedId;
-            const theme = prefs.effortTheme || 'auto';
-            const isClaude = theme === 'claude' || (theme === 'auto' && r.claude);
-            const knobLeft = 'calc(8px + (100% - 16px) * ' + fxPct.toFixed(3) + ')';
-            const tickHtml = ticksMode === 'hidden' ? '' : [0, 0.333, 0.667, 1].map(pos => {
-              const reached = ticksMode === 'highlight' && fxPct + 0.02 >= pos;
-              return '<span class="fx-pv-tick" style="left:calc(8px + (100% - 16px) * ' + pos.toFixed(3) + ');opacity:' + (reached ? '1' : '0.45') + '"></span>';
-            }).join('');
-            return '<div class="fx-pv-row" data-row="' + r.id + '" data-selected="' + sel + '">'
-              + '<button type="button" class="fx-pv-row-name" data-fx-pick="' + r.id + '"><span class="fx-pv-row-dot" style="background:' + r.color + '"></span><span>' + r.label + '</span></button>'
-              + '<div class="fx-pv-track" data-fx-track="' + r.id + '" data-shape="' + (isClaude ? 'claude' : 'pill') + '">'
-              + '<span class="fx-pv-fill" style="width:' + pctStr + ';background:linear-gradient(90deg,' + r.stops.join(',') + ')"></span>'
-              + tickHtml
-              + '<span class="fx-pv-knob" style="left:' + knobLeft + '"></span>'
-              + '</div></div>';
-          }).join('');
-        }
+        fxPreview.syncPrefs();
       }
 
       function renderAll() {
@@ -1238,6 +1618,7 @@ export function buildSidebarRuntimeCode() {
         if (view === 'stats') renderStats();
         renderSettings();
         if (view === 'fx') renderFx();
+        fxPreview.setActive(view === 'fx');
       }
 
       function setView(nextView) {
@@ -1345,35 +1726,28 @@ export function buildSidebarRuntimeCode() {
         if (effBtn) {
           const instId = fxAcctId || state.catalog?.activeInstanceId;
           const slug = state.catalog?.activeModel;
-          if (instId && slug) callbacks.onSelectModel?.(instId, slug, { thought_level: effBtn.dataset.effort });
+          const optId = q('#fx-effort-row')?.dataset.optId || 'thought_level';
+          if (instId && slug) callbacks.onSelectModel?.(instId, slug, [{ id: optId, value: effBtn.dataset.effort }]);
           return;
-        }
-        if (e.target.closest('#fx-orch-stage')) {
-          fxOrchOn = !fxOrchOn;
-          renderFx();
-          return;
-        }
-        const fxPick = e.target.closest('[data-fx-pick]');
-        if (fxPick) {
-          fxSelectedId = fxPick.dataset.fxPick;
-          renderFx();
-          return;
-        }
-        const fxTrack = e.target.closest('[data-fx-track]');
-        if (fxTrack) {
-          const rect = fxTrack.getBoundingClientRect();
-          const raw = Math.max(0, Math.min(1, (e.clientX - (rect.left + 8)) / Math.max(1, rect.width - 16)));
-          fxSelectedId = fxTrack.dataset.fxTrack;
-          fxPct = Math.round(raw * 3) / 3;
-          renderFx();
         }
       });
 
       rootEl.addEventListener('change', e => {
+        const hiddenCb = e.target.closest('input[data-hidden-model]');
+        if (hiddenCb) {
+          const slug = hiddenCb.dataset.hiddenModel;
+          const cur = new Set(Array.isArray(state.prefs?.hiddenModels) ? state.prefs.hiddenModels : []);
+          if (hiddenCb.checked) cur.delete(slug);
+          else cur.add(slug);
+          commitSetting({ hiddenModels: [...cur] });
+          return;
+        }
         const input = e.target.closest('.settings input, .fx-section input');
         if (!input || !input.name) return;
         if (input.type === 'checkbox') {
-          const patch = { [input.name]: input.checked };
+          const patch = input.name === 'modelEffortPicker'
+            ? { modelEffortPicker: !input.checked }
+            : { [input.name]: input.checked };
           if (input.name === 'showSpeed' && !input.checked) patch.speedEffects = false;
           commitSetting(patch);
         } else if (input.type === 'number') {
@@ -1423,6 +1797,7 @@ export function buildSidebarRuntimeCode() {
           if (view === 'stats') renderUsage();
         },
         dispose() {
+          fxPreview.setActive(false);
           styleEl.remove();
           rootEl.remove();
         },

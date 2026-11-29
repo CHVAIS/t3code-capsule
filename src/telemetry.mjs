@@ -4,12 +4,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { antigravityProfileHash, emailHashOf, resolveT3StateDbPath, resolveT3UserDataDir } from './paths.mjs';
 import { resolveT3SqliteTables } from './t3_adapter.mjs';
+import { classifyRequestError, visibleLocalRequestError } from './errors.mjs';
+import { summarizeGeneration, summarizeTurnQueue, summarizeTurnSpeed } from './metrics.mjs';
+import { createSqliteSnapshotCache } from './sqlite_cache.mjs';
+
+export { summarizeGeneration };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIVE_STEP_STATUSES = new Set([1, 2, 8, 9, 11]);
 const TURN_TOKEN_KEYS = ['read', 'cachedRead', 'uncachedRead', 'write', 'thinking'];
 const MIN_USAGE_EPOCH_S = 1577836800; // 2020-01-01T00:00:00Z
-const dbCache = new Map();
 const accountsCache = new Map();
 const exhaustionCache = new Map();
 
@@ -105,27 +109,6 @@ function recordedTokenUsage(fields, confirmedZero = false) {
   };
 }
 
-export function summarizeGeneration(raw = null) {
-  const num = v => (v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null);
-  const ttft = num(raw?.ttft);
-  const streaming = num(raw?.streaming);
-  const duration = ttft !== null && streaming !== null ? ttft + streaming : null;
-  const output = num(raw?.output);
-  const reply = num(raw?.reply);
-  const thinking = num(raw?.thinking);
-  const splitOk = output !== null && reply !== null && thinking !== null && output === reply + thinking;
-  return {
-    requestIndex: raw?.requestIndex ?? null,
-    ttft,
-    streaming,
-    duration,
-    output,
-    reply: splitOk ? reply : null,
-    thinking: splitOk ? thinking : null,
-    tps: output !== null && output > 0 && duration !== null && duration > 0 ? output / duration : null,
-  };
-}
-
 export function parseGenRow(idx, data, includeTurnMetrics = true) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || []);
   const top = parsePbMap(buf);
@@ -155,7 +138,9 @@ export function parseGenRow(idx, data, includeTurnMetrics = true) {
   const streaming = durationSec(m1, 12);
   const lastRetry = m1.get(17)?.at(-1);
   const retryError = lastRetry ? parsePbMap(lastRetry).get(3)?.[0] : null;
-  const hasRetryError = Boolean(Buffer.isBuffer(retryError) && retryError.toString('utf8').trim());
+  const retryErrorText = Buffer.isBuffer(retryError) ? retryError.toString('utf8').trim() : '';
+  const hasRetryError = Boolean(retryErrorText);
+  const requestError = classifyRequestError(retryErrorText);
   const hasOutput = m1.has(4) && (usage.has(3) || (ttft !== null && streaming !== null));
 
   let attempts = [];
@@ -211,6 +196,7 @@ export function parseGenRow(idx, data, includeTurnMetrics = true) {
     lastStepIndex,
     stepIndices,
     hasRetryError,
+    requestError,
     attempts,
     missingAttempts,
     pendingAttempt,
@@ -342,13 +328,14 @@ function fileSignature(filePath) {
   return `${st.mtimeMs}:${st.size}:${wal?.mtimeMs || 0}:${wal?.size || 0}`;
 }
 
-export function readAntigravityConversationDb(dbPath) {
-  const sig = fileSignature(dbPath);
-  if (!sig) return null;
-  const cached = dbCache.get(dbPath);
-  if (cached && cached.sig === sig) return cached.result;
-
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = true, { hasActiveWal = false } = {}) {
+  const useImmutable = !hasActiveWal;
+  let location = dbPath;
+  if (useImmutable) {
+    location = pathToFileURL(dbPath);
+    location.searchParams.set('immutable', '1');
+  }
+  const db = new DatabaseSync(location, { readOnly: true, timeout: 150 });
   let rawRows = [];
   let cpRows = [];
   let userStepIndex = null;
@@ -359,7 +346,7 @@ export function readAntigravityConversationDb(dbPath) {
   let subagent = false;
 
   try {
-    db.exec('PRAGMA busy_timeout = 150');
+    if (!useImmutable) db.exec('PRAGMA busy_timeout = 150');
     const tables = new Set(
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)
     );
@@ -386,6 +373,14 @@ export function readAntigravityConversationDb(dbPath) {
           const recordedCompletedAtMs = epochMsNullable(sm.get(8)?.[0]);
           const createdAtMs = epochMsNullable(sm.get(1)?.[0]);
           const terminalAtMs = terminal.length ? Math.max(...terminal) : null;
+          let inputStartedAtMs = null;
+          if (row.step_type === 14) {
+            for (const item of transitions) {
+              const st = item.get(1)?.[0];
+              if (st === 11) inputStartedAtMs = null;
+              else if (st === 2 || st === 3) inputStartedAtMs ??= epochMsNullable(item.get(2)?.[0]);
+            }
+          }
           return {
             idx: row.idx,
             step_type: row.step_type,
@@ -393,6 +388,7 @@ export function readAntigravityConversationDb(dbPath) {
             completedAtMs,
             recordedCompletedAtMs,
             createdAtMs,
+            inputStartedAtMs,
             generatingAtMs: generating.length ? Math.min(...generating) : null,
             terminalAtMs,
             executionId: sm.get(12)?.[0]?.toString('utf8') || '',
@@ -433,12 +429,15 @@ export function readAntigravityConversationDb(dbPath) {
   const turns = [];
   let maxContextTokens = 0;
   let latestGeneration = null;
+  let latestTurnRequest = null;
 
   for (const row of rawRows) {
     const parsed = parseGenRow(row.idx, row.data, true);
     if (!parsed) continue;
     parsedRequests.push(parsed);
     latestGeneration = parsed.generation;
+    const earlierRequest = userStepIndex !== null && parsed.lastStepIndex >= 0 && parsed.lastStepIndex < userStepIndex;
+    if (!earlierRequest) latestTurnRequest = parsed;
     if (parsed.maxContextTokens > 0) maxContextTokens = parsed.maxContextTokens;
     if (parsed.contextTokens > 0) turns.push(parsed);
   }
@@ -514,12 +513,22 @@ export function readAntigravityConversationDb(dbPath) {
   );
 
   let turnMetrics = null;
+  let turnQueue = null;
+  let turnSpeed = null;
+  let requestError = classifyRequestError();
   if (subagent) {
     const latestStep = steps.findLast(step => ![17, 23].includes(step.step_type));
     const executionId = latestStep?.executionId;
     const subSteps = executionId ? steps.filter(step => step.executionId === executionId) : [];
     const executionByStep = new Map(steps.map(step => [step.idx, step.executionId]));
+    const childRequests = executionId ? parsedRequests.filter(request => {
+      if (!request.stepIndices.length) return executionByStep.get(request.lastStepIndex) === executionId;
+      const linked = request.stepIndices.map(idx => executionByStep.get(idx)).filter(Boolean);
+      return linked.length > 0 && linked.every(id => id === executionId);
+    }) : [];
     const childExecutors = executors.filter(item => item.executionId === executionId);
+    turnQueue = subSteps.length ? summarizeTurnQueue(childRequests, subSteps, subSteps[0]?.idx, childExecutors, true) : null;
+    requestError = visibleLocalRequestError(childRequests.at(-1), subSteps);
     const execution = summarizeSubagentExecution(subSteps, childExecutors);
     if (execution) {
       let associationIncomplete = false;
@@ -539,11 +548,16 @@ export function readAntigravityConversationDb(dbPath) {
       });
       turnMetrics = { ...execution, ...summarizeAttempts(executionRequests, associationIncomplete) };
     }
-  } else if (metricsUserStepIndex !== null) {
-    turnMetrics = summarizeTurnMetrics(parsedRequests, steps, metricsUserStepIndex, executors);
+  } else {
+    turnQueue = summarizeTurnQueue(parsedRequests, steps, userStepIndex, executors, false);
+    turnSpeed = summarizeTurnSpeed(parsedRequests, steps, userStepIndex);
+    requestError = visibleLocalRequestError(latestTurnRequest, steps);
+    if (metricsUserStepIndex !== null) {
+      turnMetrics = summarizeTurnMetrics(parsedRequests, steps, metricsUserStepIndex, executors);
+    }
   }
 
-  const result = {
+  return {
     modelDisplayName: parsedRequests.at(-1)?.modelDisplayName || '',
     cachedIn: latest.cachedIn,
     uncachedIn: latest.uncachedIn,
@@ -557,17 +571,23 @@ export function readAntigravityConversationDb(dbPath) {
     generation,
     speedCompletedAtMs,
     turnMetrics,
+    turnSpeed,
+    turnQueue,
+    requestError,
     hasActiveStep,
     compactedAwaitingNextTurn,
     hasPostCompactionTurn,
   };
+}
 
-  dbCache.set(dbPath, { sig, result });
-  if (dbCache.size > 32) {
-    const firstKey = dbCache.keys().next().value;
-    dbCache.delete(firstKey);
-  }
-  return result;
+const antigravityDbCache = createSqliteSnapshotCache(readAntigravityConversationDbUncached, 32);
+
+export function readAntigravityConversationDb(dbPath, includeTurnMetrics = true) {
+  return antigravityDbCache.read(dbPath, includeTurnMetrics);
+}
+
+export function getAntigravityDbHealth(dbPath = '') {
+  return dbPath ? antigravityDbCache.health(dbPath) : antigravityDbCache.maxHealth();
 }
 
 export function parseUsageRow(data, stepMetadata) {
@@ -1014,6 +1034,45 @@ export function readUsageLimitExhaustions(userDataDir = resolveT3UserDataDir(), 
     }));
 }
 
+/**
+ * Reads the latest unresolved error item from T3 Code's turn_items table for a thread,
+ * so non-Antigravity providers (Claude/Codex/etc.) and streamed T3 failures also surface in grpError.
+ */
+export function readLatestT3TurnError(threadId, userDataDir = resolveT3UserDataDir()) {
+  if (!threadId) return classifyRequestError();
+  const stateDbPath = resolveT3StateDbPath(userDataDir);
+  if (!existsSync(stateDbPath)) return classifyRequestError();
+  const db = new DatabaseSync(stateDbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 150');
+    const { tables } = resolveT3SqliteTables(db);
+    const items = db.prepare(`
+      SELECT type, payload_json
+      FROM "${tables.turnItems}"
+      WHERE thread_id = ?
+      ORDER BY rowid DESC
+      LIMIT 12
+    `).all(threadId);
+    for (const row of items) {
+      if (row.type === 'error') {
+        const p = tryJson(row.payload_json);
+        const failure = p?.failure || p?.error || p;
+        const rawText = [failure?.code, failure?.message || p?.message || ''].filter(Boolean).join(': ');
+        const parsed = classifyRequestError(rawText);
+        if (parsed.kind !== 'none' && parsed.kind !== 'canceled') return parsed;
+        return classifyRequestError();
+      }
+      // A newer user message or non-trivial completed assistant output supersedes older errors.
+      if (row.type === 'user-message' || row.type === 'assistant-message') break;
+    }
+  } catch {
+    // Optional columns/table shape across T3 Code versions.
+  } finally {
+    db.close();
+  }
+  return classifyRequestError();
+}
+
 export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), selectedModel = null) {
   const accounts = readAntigravityAccounts(userDataDir);
   const exhaustions = readUsageLimitExhaustions(userDataDir);
@@ -1048,23 +1107,33 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
     generation: summarizeGeneration(),
     speedCompletedAtMs: 0,
     turnMetrics: null,
+    turnSpeed: null,
+    turnQueue: null,
+    requestError: classifyRequestError(),
     hasActiveStep: false,
     compactionRunning: Boolean(mapping?.compactionRunning),
     compactedAwaitingNextTurn: Boolean(mapping?.compactedAwaitingNextTurn),
     activeAccount,
     antigravityInstanceCount: accounts.size,
     exhaustions,
+    health: null,
     source: 'empty',
   };
   if (!threadId || !mapping) return empty;
 
-  const makeDbResult = (snap, srcInstId, isPrimary) => ({
+  const t3Error = readLatestT3TurnError(threadId, userDataDir);
+
+  const makeDbResult = (snap, srcInstId, isPrimary, snapHealth = null) => ({
     ...empty,
     threadId,
     providerInstanceId: activeInstanceId || mapping.providerInstanceId || srcInstId || '',
     driver: activeDriver || 'antigravity',
     model: selectedModel?.model || mapping.model || snap.modelDisplayName,
     ...snap,
+    requestError: snap.requestError?.kind && snap.requestError.kind !== 'none'
+      ? snap.requestError
+      : (t3Error || classifyRequestError()),
+    health: snapHealth,
     isRunning: Boolean(mapping.isRunning || (isPrimary && snap.hasActiveStep) || mapping.compactionRunning),
     compactionRunning: Boolean(mapping.compactionRunning),
     compactedAwaitingNextTurn: snap.compactedAwaitingNextTurn
@@ -1077,8 +1146,9 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
 
   const primaryDbPath = findAntigravityDbPath(userDataDir, mapping.providerInstanceId, mapping.nativeThreadId);
   const primarySnap = primaryDbPath ? readAntigravityConversationDb(primaryDbPath) : null;
+  const primaryHealth = primaryDbPath ? antigravityDbCache.health(primaryDbPath) : null;
   if (primarySnap && primarySnap.contextTokens > 0) {
-    return makeDbResult(primarySnap, mapping.providerInstanceId, true);
+    return makeDbResult(primarySnap, mapping.providerInstanceId, true, primaryHealth);
   }
 
   if (!mapping.compactedAwaitingNextTurn && Array.isArray(mapping.candidateNativeThreads)) {
@@ -1091,14 +1161,15 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
       const candPath = findAntigravityDbPath(userDataDir, candInst, cand.nativeThreadId);
       if (!candPath || candPath === primaryDbPath) continue;
       const candSnap = readAntigravityConversationDb(candPath);
+      const candHealth = antigravityDbCache.health(candPath);
       if (candSnap && candSnap.contextTokens > 0) {
-        return makeDbResult(candSnap, candInst, false);
+        return makeDbResult(candSnap, candInst, false, candHealth || primaryHealth);
       }
     }
   }
 
   if (primarySnap) {
-    return makeDbResult(primarySnap, mapping.providerInstanceId, true);
+    return makeDbResult(primarySnap, mapping.providerInstanceId, true, primaryHealth);
   }
 
   if (mapping.turnTokenUsage) {
@@ -1115,9 +1186,14 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
       maxContextTokens: maxTokens,
       lastStepEpochMs: updatedAtMs,
       readTokens: usedTokens,
+      requestError: t3Error || classifyRequestError(),
+      health: primaryHealth,
       source: 't3-turns',
     };
   }
 
-  return empty;
+  if (t3Error && t3Error.kind !== 'none') {
+    return { ...empty, requestError: t3Error, health: primaryHealth };
+  }
+  return primaryHealth ? { ...empty, health: primaryHealth } : empty;
 }

@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
 import { UI_VERSION, buildPresentationCode, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
+import { classifyRequestError, visibleLocalRequestError } from '../src/errors.mjs';
 import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
+import { summarizeGeneration, summarizeTurnQueue } from '../src/metrics.mjs';
+import { createMotionThemes } from '../src/motion_themes.mjs';
+import { createSqliteSnapshotCache } from '../src/sqlite_cache.mjs';
 import {
   DEFAULT_CONFIG,
   antigravityProfileHash,
@@ -27,7 +31,7 @@ import {
   toT3HttpQuotaResponse,
 } from '../src/quota.mjs';
 import { readAsarPackageVersion, resolveT3SqliteTables } from '../src/t3_adapter.mjs';
-import { classifyModelPool, inspectThread, resolveThreadMapping } from '../src/telemetry.mjs';
+import { classifyModelPool, inspectThread, readLatestT3TurnError, resolveThreadMapping } from '../src/telemetry.mjs';
 import { createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
 
 const SAMPLE_THREAD_ID = process.env.T3_CAPSULE_TEST_THREAD_ID || '';
@@ -811,8 +815,10 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 16);
+  assert.equal(UI_VERSION, 17);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
+  assert.ok(bundle.code.includes('grpError') && bundle.code.includes('createT3ComposerPicker') && bundle.code.includes('mountOrchestratorSwitch') && bundle.code.includes('t3-capsule-native-layout'),
+    'Runtime bundle must include full agy-capsule v1.5.4 parity modules (grpError, modelEffortPicker, orchestratorSwitch, motionThemes)');
   assert.equal(FLAGLESS_RESTART_WINDOW_MS, 60_000, 'flagless T3 may only be auto-restarted within 60s of launch');
   assert.ok(RESTART_COOLDOWN_MS >= 10 * 60_000, 'auto-restart must be rate-limited to avoid loops');
   assert.ok(SHORTCUT_RECHECK_MS > 0 && SHORTCUT_RECHECK_MS <= 10 * 60_000, 'shortcut flags must be re-checked periodically');
@@ -972,6 +978,135 @@ try {
     console.log(`[PASS] Loopback HTTP bridge verified on 127.0.0.1:${port}`);
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+  // 8. agy-capsule v1.5.4 parity: errors, turnQueue, sqlite cache + S4 health, alertView, motion themes & config aliases
+  {
+    assert.equal(classifyRequestError('context canceled by user').kind, 'canceled');
+    assert.equal(classifyRequestError('429 rate limit exceeded retry in 14.5s').kind, 'rate_limited');
+    assert.equal(classifyRequestError('429 rate limit exceeded retry in 14.5s').retryAfterSec, 14.5);
+    assert.equal(classifyRequestError('RESOURCE_EXHAUSTED: daily quota exhausted').kind, 'quota_exhausted');
+    assert.equal(classifyRequestError('input token count 320000 exceeds maximum context length').kind, 'context_overflow');
+    assert.equal(classifyRequestError('UNAUTHENTICATED: invalid api key').kind, 'auth_error');
+    assert.equal(classifyRequestError('503 Service Unavailable').kind, 'service_unavailable');
+    assert.equal(classifyRequestError('ECONNRESET socket hang up').kind, 'network_error');
+    assert.equal(classifyRequestError('deadline_exceeded waiting for backend').kind, 'request_timeout');
+
+    const errReq = { requestError: classifyRequestError('503 high demand'), stepIndices: [10], lastStepIndex: 9 };
+    const stepsPending = [{ idx: 10, step_type: 15, status: 1, terminalAtMs: 1000, executionId: 'e1' }];
+    assert.equal(visibleLocalRequestError(errReq, stepsPending).kind, 'service_unavailable');
+    const stepsResumed = [
+      ...stepsPending,
+      { idx: 11, step_type: 15, status: 8, createdAtMs: 1200, executionId: 'e1' },
+    ];
+    assert.equal(visibleLocalRequestError(errReq, stepsResumed).kind, 'none');
+
+    const qBase = summarizeTurnQueue(
+      [{ lastStepIndex: 1, stepIndices: [2], generation: summarizeGeneration({ ttft: 34.2, streaming: 1.5, output: 100 }) }],
+      [
+        { idx: 1, step_type: 14, status: 2, inputStartedAtMs: 1000 },
+        { idx: 2, step_type: 15, status: 3, createdAtMs: 1000, generatingAtMs: 35200, recordedCompletedAtMs: 36700 },
+        { idx: 3, step_type: 15, status: 1, createdAtMs: 40000 },
+      ],
+      1
+    );
+    assert.equal(qBase.waits.length, 1);
+    assert.equal(qBase.waitingSinceMs, 40000);
+    assert.equal(qBase.hasPendingPlanner, true);
+
+    const uiCtx2 = { globalThis: {} };
+    runInNewContext(buildPresentationCode(), uiCtx2);
+    const ui2 = uiCtx2.globalThis.__t3CapsuleUI;
+    const vErr = ui2.computeView({
+      contextTokens: 10000,
+      maxContextTokens: 200000,
+      requestError: classifyRequestError('rate limit 429 retry-after: 12s'),
+      prefs: { language: 'zh-CN', showRequestErrors: true },
+    });
+    assert.equal(vErr.alert.visible, true);
+    assert.equal(vErr.alert.mode, 'error');
+    assert.equal(vErr.alert.label, '429 限流');
+
+    const vQueue = ui2.computeView({
+      contextTokens: 10000,
+      maxContextTokens: 200000,
+      isRunning: true,
+      turnQueue: qBase,
+      prefs: { language: 'zh-CN', showQueueWarnings: true, queueWarnSec: 30 },
+    }, 40000 + 35000);
+    assert.equal(vQueue.alert.visible, true);
+    assert.equal(vQueue.alert.mode, 'queue');
+    assert.equal(vQueue.alert.label, '等待×2 35s');
+
+    const vOverflow = ui2.computeView({
+      contextTokens: 0,
+      maxContextTokens: 0,
+      requestError: classifyRequestError('prompt exceeds maximum context length'),
+      prefs: { showContextWarnings: true },
+    });
+    assert.equal(vOverflow.contextTone, 'error');
+
+    // SQLite snapshot cache & S4 health after 10 failures
+    const cacheTmp = join(TMP_ROOT, 'cache-test.db');
+    writeFileSync(cacheTmp, 'placeholder', 'utf8');
+    let failMode = false;
+    let reads = 0;
+    const cache = createSqliteSnapshotCache((_p, _m, { hasActiveWal }) => {
+      reads++;
+      if (failMode) throw new Error('SQLITE_BUSY');
+      return { ok: true, reads, hasActiveWal };
+    });
+    assert.equal(cache.read(cacheTmp, true).reads, 1);
+    assert.equal(cache.read(cacheTmp, true).reads, 1, 'cached hit when stamp unchanged');
+    failMode = true;
+    utimesSync(cacheTmp, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    for (let i = 0; i < 10; i++) {
+      const reused = cache.read(cacheTmp, true);
+      assert.equal(reused?.ok, true, 'busy DB keeps returning last good snapshot');
+    }
+    assert.deepEqual(cache.health(cacheTmp), { code: 'S4' });
+
+    // T3 turn_items fallback requestError extraction
+    const errUd = join(TMP_ROOT, 't3-err-ud');
+    mkdirSync(errUd, { recursive: true });
+    const errDb = new DatabaseSync(join(errUd, 'statev2.sqlite'));
+    errDb.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, default_provider TEXT, provider_instance_id TEXT, active_provider_thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, provider_instance_id TEXT, provider_thread_id TEXT, status TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_run_attempts (thread_id TEXT, provider_instance_id TEXT, provider_thread_id TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, provider_thread_id TEXT, provider_instance_id TEXT, driver TEXT, status TEXT, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, payload_json TEXT, token_usage_json TEXT, used_tokens INTEGER, max_tokens INTEGER, updated_at TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+    `);
+    errDb.prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'tid-err-1', 'run:1', 1, 'error', 'completed', '2026-11-29T00:00:00Z',
+      JSON.stringify({ failure: { code: '503', message: 'Service Unavailable: high demand' } })
+    );
+    assert.equal(readLatestT3TurnError('tid-err-1', errUd).kind, 'service_unavailable');
+    errDb.prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'tid-err-1', 'run:2', 2, 'assistant-message', 'completed', '2026-11-29T00:01:00Z', '{}'
+    );
+    assert.equal(readLatestT3TurnError('tid-err-1', errUd).kind, 'none');
+    errDb.close();
+
+    // Motion themes & config aliases
+    const mt = createMotionThemes();
+    assert.equal(mt.resolveOrchestratorEngine({ orchestratorMode: 'custom3d', orchestrator3dStyle: 'orbital' }, 'Gemini 4 Neon').style, 'orbital');
+    assert.equal(mt.resolveOrchestratorEngine({ orchestratorMode: 'dock' }, 'Gemini 4 Neon').style, 'dock');
+    const aliasedCfg = normalizeConfig({
+      showCacheHitInFooter: false,
+      speedAnimation: false,
+      queueWarnSec: 45,
+      hiddenModels: ['gemini-3-flash', 'gemini-3-flash', ''],
+      orchestrator3dStyle: 'c-spark',
+      orchestratorIcon: 'gravity',
+    });
+    assert.equal(aliasedCfg.showCacheInFooter, false);
+    assert.equal(aliasedCfg.speedEffects, false);
+    assert.equal(aliasedCfg.queueWarnSec, 45);
+    assert.deepEqual(aliasedCfg.hiddenModels, ['gemini-3-flash']);
+    assert.equal(aliasedCfg.orchestrator3dStyle, 'c-spark');
+    assert.equal(aliasedCfg.orchestratorIcon, 'gravity');
+    console.log('[PASS] agy-capsule v1.5.4 parity suite (errors, turnQueue, snapshot cache, motion themes, aliases) verified');
   }
 } finally {
   rmSync(TMP_ROOT, { recursive: true, force: true });

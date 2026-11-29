@@ -3,9 +3,14 @@ import {
   buildSidebarRuntimeCode,
   buildUsagePresentationCode,
 } from './sidebar_ui.mjs';
+import { COMPOSER_PICKER_CSS, NATIVE_MODEL_BUBBLE_CSS, createT3ComposerPicker } from './composer_picker.mjs';
+import { EFFORT_BAR_CSS, effortEffects, mountEffortBar, mountOrchestratorSwitch } from './effort_bar.mjs';
+import { createUpstreamEffort } from './effort_upstream.mjs';
+import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { T3_DOM_SELECTORS, T3_FIBER_PROPS } from './t3_adapter.mjs';
+import { createTurnPresentation } from './turn_ui.mjs';
 
-export const UI_VERSION = 16;
+export const UI_VERSION = 17;
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -59,10 +64,11 @@ export function extractThreadIdFromRoute(pathname = '', hash = '') {
 
 export function buildPresentationCode() {
   return `(() => {
+    const turnPresFactory = ${createTurnPresentation.toString()};
     const DICT = {
       en: {
         cache: 'cache', used: 'used', turn0: 'turn0', read: 'read', think: 'think', write: 'write',
-        fiveHours: '5 hours', weekly: 'weekly', soon: 'soon',
+        fiveHours: '5 hours', weekly: 'weekly', soon: 'soon', active: 'Active',
         account: 'Account', cooldownTitle: 'Cooldown (other accounts)',
         noQuota: 'Quota unavailable — start Antigravity Desktop with --remote-debugging-port=0 or configure quotaUrl.',
         noQuotaMismatch: 'Antigravity Desktop is signed into a different account than this T3 account, so live % cannot be shared.',
@@ -72,10 +78,28 @@ export function buildPresentationCode() {
         noQuotaLastSeen: 'Last seen',
         stale: 'Last updated', ttft: 'TTFT', speedUnit: 'tok/s', compacting: 'compacting…', compacted: 'compacted',
         compactedNextTurn: 'next turn', compactedWas: 'was',
+        cacheHitRate: 'Cache hit rate',
+        highContextTip: 'Context usage is high. Consider compacting or starting a new chat.',
+        overflowContextTip: 'Latest request exceeded the model context limit.',
+        requestFailure: 'Request failure', retryAfter: 'Server-reported retry wait:',
+        error_quota_exhausted: 'Quota exhausted', error_rate_limited: 'Rate limited', error_request_timeout: 'Request timed out',
+        error_network_error: 'Disconnected', error_auth_error: 'Authentication error', error_service_unavailable: 'Service busy', error_unknown: 'Unknown reason',
+        detail_quota_exhausted: 'The request reported quota exhaustion. Switch to an available model or wait for its quota reset.',
+        detail_rate_limited: 'The request was rate limited. Wait and retry.',
+        detail_request_timeout: 'This model request timed out. The turn may still continue.',
+        detail_network_error: 'The connection for this model request failed. Check the connection and retry.',
+        detail_auth_error: 'The request failed authentication or permission checks. Check sign-in and account access.',
+        detail_service_unavailable: 'The model service is temporarily unavailable. Retry later or switch models.',
+        detail_unknown: 'The model request failed, but the reported information does not identify a known cause.',
+        queueShort: 'Wait', queueHeading: 'First-token wait',
+        queueDetail: '{count} wait interval(s) reached {sec}s this turn. Times come from reported TTFT or local step timing.',
+        queueLiveNow: 'Estimated current wait: {sec}s.',
+        queueDiagnostic: 'Slow waits this turn: {list} (threshold {sec}s)',
+        resetDay: 'd', resetHour: 'h', resetMin: 'm',
       },
       'zh-CN': {
         cache: '缓存', used: '已用', turn0: '首轮', read: '读取', think: '思考', write: '写入',
-        fiveHours: '5小时', weekly: '每周', soon: '即将重置',
+        fiveHours: '5小时', weekly: '每周', soon: '即将重置', active: '当前',
         account: '账号', cooldownTitle: '其他冷却中账号',
         noQuota: '暂未读取到配额 — 请开启带调试端口的 Antigravity 或配置 quotaUrl',
         noQuotaMismatch: '桌面端 Antigravity 登录账号与当前 T3 账号不一致，无法共用实时配额',
@@ -83,12 +107,30 @@ export function buildPresentationCode() {
         noQuotaOffline: 'Antigravity 桌面端未运行（或调试端口不可达）；启动带 --remote-debugging-port=0 的 Antigravity 即可恢复实时配额',
         noQuotaCliAuth: '在终端运行一次 agy 完成登录即可免开桌面端显示实时额度，或打开 Antigravity 桌面端',
         noQuotaLastSeen: '上次记录',
-        stale: '上次更新', ttft: 'TTFT', speedUnit: 'tok/s', compacting: '压缩中…', compacted: '已压缩',
+        stale: '上次更新', ttft: '首字', speedUnit: 'tok/s', compacting: '压缩中…', compacted: '已压缩',
         compactedNextTurn: '下轮更新', compactedWas: '原',
+        cacheHitRate: '缓存命中率',
+        highContextTip: '上下文占用较高，建议压缩或开启新对话。',
+        overflowContextTip: '最近一次请求已超出上下文上限。',
+        requestFailure: '请求失败', retryAfter: '服务端报告的重试等待：',
+        error_quota_exhausted: '额度耗尽', error_rate_limited: '429 限流', error_request_timeout: '请求超时',
+        error_network_error: '断连', error_auth_error: '验证异常', error_service_unavailable: '服务繁忙', error_unknown: '未知原因',
+        detail_quota_exhausted: '请求报告额度耗尽。可切换其他可用模型，或等待额度重置。',
+        detail_rate_limited: '本次模型请求受到频率限制，请稍后重试。',
+        detail_request_timeout: '这次模型请求超时，本轮仍可能继续。',
+        detail_network_error: '这次模型请求连接失败，请检查连接后重试。',
+        detail_auth_error: '本次请求未通过验证或权限检查，请检查登录状态和账号权限。',
+        detail_service_unavailable: '模型服务暂不可用，可稍后重试或切换其他模型。',
+        detail_unknown: '本次模型请求失败，但报告的信息不足以识别已知原因。',
+        queueShort: '等待', queueHeading: '首字等待',
+        queueDetail: '本轮有 {count} 段等待达到 {sec} 秒。耗时来自请求 TTFT 或本地步骤估算。',
+        queueLiveNow: '当前已等待约 {sec} 秒。',
+        queueDiagnostic: '本轮达阈等待：{list}（阈值 {sec}s）',
+        resetDay: '天', resetHour: '小时', resetMin: '分',
       },
       'zh-TW': {
         cache: '快取', used: '已用', turn0: '首輪', read: '讀取', think: '思考', write: '寫入',
-        fiveHours: '5小時', weekly: '每週', soon: '即將重設',
+        fiveHours: '5小時', weekly: '每週', soon: '即將重設', active: '目前',
         account: '帳號', cooldownTitle: '其他冷卻中帳號',
         noQuota: '暫未讀取到配額 — 請開啟帶偵錯連接埠的 Antigravity 或設定 quotaUrl',
         noQuotaMismatch: '桌面端 Antigravity 登入帳號與目前 T3 帳號不一致，無法共用即時配額',
@@ -96,8 +138,26 @@ export function buildPresentationCode() {
         noQuotaOffline: 'Antigravity 桌面端未執行（或偵錯連接埠無法連線）；啟動帶 --remote-debugging-port=0 的 Antigravity 即可恢復即時配額',
         noQuotaCliAuth: '在終端機執行一次 agy 完成登入即可免開桌面端顯示即時額度，或開啟 Antigravity 桌面端',
         noQuotaLastSeen: '上次記錄',
-        stale: '上次更新', ttft: 'TTFT', speedUnit: 'tok/s', compacting: '壓縮中…', compacted: '已壓縮',
+        stale: '上次更新', ttft: '首字', speedUnit: 'tok/s', compacting: '壓縮中…', compacted: '已壓縮',
         compactedNextTurn: '下輪更新', compactedWas: '原',
+        cacheHitRate: '快取命中率',
+        highContextTip: '上下文佔用較高，建議壓縮或開啟新對話。',
+        overflowContextTip: '最近一次請求已超出上下文上限。',
+        requestFailure: '請求失敗', retryAfter: '服務端回報的重試等待：',
+        error_quota_exhausted: '額度耗盡', error_rate_limited: '429 限流', error_request_timeout: '請求逾時',
+        error_network_error: '斷連', error_auth_error: '驗證異常', error_service_unavailable: '服務繁忙', error_unknown: '未知原因',
+        detail_quota_exhausted: '請求回報額度耗盡。可切換其他可用模型，或等待額度重設。',
+        detail_rate_limited: '本次模型請求受到頻率限制，請稍後重試。',
+        detail_request_timeout: '這次模型請求逾時，本輪仍可能繼續。',
+        detail_network_error: '這次模型請求連線失敗，請檢查連線後重試。',
+        detail_auth_error: '本次請求未通過驗證或權限檢查，請檢查登入狀態和帳號權限。',
+        detail_service_unavailable: '模型服務暫不可用，可稍後重試或切換其他模型。',
+        detail_unknown: '本次模型請求失敗，但回報的資訊不足以識別已知原因。',
+        queueShort: '等待', queueHeading: '首字等待',
+        queueDetail: '本輪有 {count} 段等待達到 {sec} 秒。耗時來自請求 TTFT 或本機步驟估算。',
+        queueLiveNow: '目前已等待約 {sec} 秒。',
+        queueDiagnostic: '本輪達閾等待：{list}（閾值 {sec}s）',
+        resetDay: '天', resetHour: '小時', resetMin: '分',
       },
     };
 
@@ -114,7 +174,20 @@ export function buildPresentationCode() {
       return m >= 100 ? Math.round(n / 1000000) + 'M' : m.toFixed(1).replace(/\\.0$/, '') + 'M';
     }
 
-    function fmtReset(isoStr, t, now = Date.now()) {
+    const turnPres = turnPresFactory(fmtTokens);
+    for (const [k, dict] of Object.entries(turnPres.dictionaries || {})) {
+      if (DICT[k]) Object.assign(DICT[k], dict);
+    }
+
+    function formatLabel(value, prefs = {}) {
+      const s = String(value || '');
+      if (prefs.labelCase === 'titlecase') {
+        return s.replace(/\\b([a-z])/g, (_, c) => c.toUpperCase());
+      }
+      return s;
+    }
+
+    function fmtReset(isoStr, t, now = Date.now(), prefs = {}) {
       if (!isoStr) return '';
       const diffMs = new Date(isoStr).getTime() - now;
       if (!Number.isFinite(diffMs)) return '';
@@ -123,9 +196,13 @@ export function buildPresentationCode() {
       const d = Math.floor(totalMin / 1440);
       const h = Math.floor((totalMin % 1440) / 60);
       const m = totalMin % 60;
-      if (d > 0) return d + 'd ' + h + 'h';
-      if (h > 0) return h + 'h ' + m + 'm';
-      return Math.max(1, m) + 'm';
+      const localized = prefs.resetFormat === 'localized';
+      const du = localized && t.resetDay ? t.resetDay : 'd';
+      const hu = localized && t.resetHour ? t.resetHour : 'h';
+      const mu = localized && t.resetMin ? t.resetMin : 'm';
+      if (d > 0) return localized ? (d + du + h + hu) : (d + 'd ' + h + 'h');
+      if (h > 0) return localized ? (h + hu + m + mu) : (h + 'h ' + m + 'm');
+      return Math.max(1, m) + mu;
     }
 
     function quotaColor(frac) {
@@ -133,12 +210,12 @@ export function buildPresentationCode() {
       return pctLeft <= 10 ? '#ef4444' : pctLeft <= 25 ? '#f59e0b' : '#4ea84e';
     }
 
-    function makeRingSvg(frac, size = 16) {
+    function makeRingSvg(frac, size = 16, customColor = '') {
       const clamped = Math.max(0, Math.min(1, Number(frac || 0)));
       const r = 6.5;
       const c = 2 * Math.PI * r;
       const offset = c * (1 - clamped);
-      const color = quotaColor(clamped);
+      const color = customColor || quotaColor(clamped);
       return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 18 18" style="transform: rotate(-90deg); flex-shrink: 0;">' +
         '<circle cx="9" cy="9" r="' + r + '" fill="none" stroke="rgba(142,142,147,0.28)" stroke-width="2.2"/>' +
         '<circle cx="9" cy="9" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '"/>' +
@@ -157,10 +234,45 @@ export function buildPresentationCode() {
       return s || 'Model';
     }
 
-    function computeView(data = {}) {
+    function alertView(data = {}, prefs = {}, t = DICT.en, nowMs = Date.now(), running = false) {
+      const kind = data.requestError?.kind || 'none';
+      const overflow = kind === 'context_overflow';
+      const errorVisible = prefs.showRequestErrors !== false &&
+        ['quota_exhausted', 'rate_limited', 'request_timeout', 'network_error', 'auth_error', 'service_unavailable', 'unknown'].includes(kind);
+      if (errorVisible) {
+        const label = t['error_' + kind] || t.error_unknown;
+        const wait = data.requestError?.retryAfterSec;
+        const detail = (t['detail_' + kind] || t.detail_unknown) +
+          (kind === 'rate_limited' && typeof wait === 'number' ? (' ' + t.retryAfter + ' ' + wait + 's') : '');
+        const diagnostic = data.requestError?.diagnostic || '';
+        return { overflow, mode: 'error', visible: true, label, heading: label, detail, diagnostic, queueCount: 0, liveWaitSec: 0 };
+      }
+      const rawQueueSec = Number(prefs.queueWarnSec);
+      const thresholdSec = Number.isInteger(rawQueueSec) && rawQueueSec >= 1 && rawQueueSec <= 999 ? rawQueueSec : 30;
+      const queueEnabled = prefs.showQueueWarnings !== false;
+      const turnQueue = data.turnQueue || null;
+      const slowWaits = Array.isArray(turnQueue?.waits) ? turnQueue.waits.filter(v => Number.isFinite(v) && v >= thresholdSec) : [];
+      const canLiveWait = Boolean(turnQueue && !turnQueue.turnTerminal && Number.isFinite(turnQueue.waitingSinceMs) && turnQueue.waitingSinceMs > 0 && (running || turnQueue.hasPendingPlanner));
+      const liveWaitSec = canLiveWait ? Math.max(0, (nowMs - turnQueue.waitingSinceMs) / 1000) : 0;
+      const liveExceeded = canLiveWait && liveWaitSec >= thresholdSec;
+      const queueCount = slowWaits.length + (liveExceeded ? 1 : 0);
+      if (queueEnabled && queueCount > 0) {
+        const liveInt = Math.floor(liveWaitSec);
+        const mult = queueCount > 1 ? ('×' + queueCount) : '';
+        const label = liveExceeded ? (t.queueShort + mult + ' ' + liveInt + 's') : (t.queueShort + mult);
+        const heading = t.queueHeading + (mult ? (' ' + mult) : '');
+        const baseDetail = String(t.queueDetail || '').replace('{count}', String(queueCount)).replace('{sec}', String(thresholdSec));
+        const detail = liveExceeded ? (baseDetail + ' ' + String(t.queueLiveNow || '').replace('{sec}', String(liveInt))) : baseDetail;
+        const list = [...slowWaits.map(v => Math.round(v) + 's'), ...(liveExceeded ? [liveInt + 's+'] : [])].join(', ');
+        const diagnostic = String(t.queueDiagnostic || '').replace('{list}', list).replace('{sec}', String(thresholdSec));
+        return { overflow, mode: 'queue', visible: true, label, heading, detail, diagnostic, queueCount, liveWaitSec };
+      }
+      return { overflow, mode: 'none', visible: false, label: '', heading: '', detail: '', diagnostic: '', queueCount: 0, liveWaitSec: 0 };
+    }
+
+    function computeView(data = {}, now = Date.now()) {
       const prefs = data.prefs || {};
       const t = DICT[prefs.language] || DICT.en;
-      const now = Date.now();
       const ctx = Number(data.contextTokens) || 0;
       const maxCtx = Number(data.maxContextTokens) || 0;
       const cachedIn = Number(data.cachedIn) || 0;
@@ -177,6 +289,7 @@ export function buildPresentationCode() {
       const scale = compSum > 0 ? usedPctExact / compSum : 0;
       const usedFrac = fmtTokens(ctx) + ' / ' + (hasMax ? fmtTokens(maxCtx) : '--');
 
+      const alert = alertView(data, prefs, t, now, Boolean(data.isRunning));
       const compactState = (data.compactionRunning || data.autoCompactStatus === 'compacting')
         ? 'compacting'
         : (data.compactedAwaitingNextTurn || data.autoCompactStatus === 'compacted')
@@ -204,7 +317,9 @@ export function buildPresentationCode() {
       const warnPct = Math.min(errPct - 5, 75);
       const contextTone = isCompactedPending ? 'compacted'
         : compactState === 'compacting' ? 'compacting'
-        : (prefs.showContextWarnings === false || !hasMax) ? ''
+        : prefs.showContextWarnings === false ? ''
+        : alert.overflow ? 'error'
+        : !hasMax ? ''
         : usedPctNum >= errPct ? 'error'
         : usedPctNum >= warnPct ? 'warning' : '';
 
@@ -220,17 +335,21 @@ export function buildPresentationCode() {
         if (idleSec >= coldSec) cacheStatus = 'cold';
         else if (idleSec >= warnSec) cacheStatus = 'warning';
       }
+      const cacheProgressPct = hasCacheData && lastMs > 0 && prefs.showCacheWarnings !== false
+        ? Math.max(0, Math.min(100, Math.round((1 - idleSec / coldSec) * 100)))
+        : (hasCacheData ? cacheHitPct : 0);
+      const cacheProgressColor = cacheStatus === 'cold' ? '#e06c75' : cacheStatus === 'warning' ? '#d4940a' : '#4ea84e';
       const pillCacheVal = cacheHitText;
       const pillCacheStatus = hasCacheData ? cacheStatus : 'idle';
       const cacheCountdown = hasCacheData && cacheStatus === 'warning'
         ? ('~' + Math.max(1, Math.ceil((coldSec - idleSec) / 60)) + 'm')
         : '';
-      const hasFooterCache = prefs.showCacheInFooter !== false;
+      const hasFooterCache = prefs.showCacheInFooter !== false && prefs.showCacheHitInFooter !== false;
 
       const gen = data.generation || {};
       const hasTps = Number.isFinite(gen.tps) && gen.tps > 0;
       const speedVal = hasTps ? gen.tps.toFixed(1) + ' ' + t.speedUnit : '— ' + t.speedUnit;
-      const speedEffects = prefs.speedEffects !== false;
+      const speedEffects = prefs.speedEffects !== false && prefs.speedAnimation !== false;
       const speedCompletedAtMs = Number(data.speedCompletedAtMs) || 0;
       const withinHold = data.isRunning || !speedEffects || !speedCompletedAtMs || (now - speedCompletedAtMs <= 15000);
       const speedTier = !hasTps || !withinHold ? 'idle' : gen.tps >= 25 ? 'green' : gen.tps >= 10 ? 'yellow' : 'red';
@@ -265,9 +384,10 @@ export function buildPresentationCode() {
       const toneWk = toneOf(rawWk);
 
       const pctOf = val => (isCompactedPending ? '--%' : (hasMax ? Math.round((val / maxCtx) * 100) + '%' : (ctx === 0 ? '0%' : '--%')));
+      const turnView = data.turnMetrics ? turnPres.turnMetricsText(data.turnMetrics, t, now) : null;
 
       return {
-        t, ctx, maxCtx, cachedIn, usedPct, usedPctNum, usedFrac, contextTone,
+        t, ctx, maxCtx, cachedIn, usedPct, usedPctNum, usedFrac, contextTone, alert,
         compactState, compactBadge, pillCtxText, summaryPctText, summaryFracText, isCompactedPending,
         segTurn0W: isCompactedPending ? '0%' : (turn0 * scale).toFixed(2) + '%',
         segReadW: isCompactedPending ? '0%' : (read * scale).toFixed(2) + '%',
@@ -282,12 +402,18 @@ export function buildPresentationCode() {
         thinkPct: pctOf(think),
         writePct: pctOf(write),
         cacheHitPct, cacheHitText, cacheStatus, idleSec,
+        cacheIndicator: ['icon', 'ring', 'bar'].includes(prefs.cacheIndicator) ? prefs.cacheIndicator : 'icon',
+        cacheProgressPct: cacheProgressPct + '%',
+        cacheProgressFrac: cacheProgressPct / 100,
+        cacheProgressColor,
         hasCacheData, pillCacheVal, pillCacheStatus, cacheCountdown, hasFooterCache,
         hasSpeed: prefs.showSpeed !== false,
         speedEffects,
         speedVal, speedTier,
         speedMotion: data.isRunning ? 'active' : (hasTps && withinHold ? 'recent' : 'idle'),
-        timingVal, hasRequestMetrics: gen.requestIndex != null,
+        timingVal, hasRequestMetrics: gen.requestIndex != null && prefs.showRequestMetrics !== false,
+        hasTurnMetrics: Boolean(turnView && prefs.showTurnMetrics === true),
+        turnView,
         pill5h, pillWk, tone5h, toneWk, quotaStaleFlag: Boolean(q.stale),
         hideUnavailableQuota: prefs.hideUnavailableQuota !== false,
         b5hMissing: !b5h,
@@ -299,22 +425,27 @@ export function buildPresentationCode() {
         cooldownAccounts: Array.isArray(q.cooldownAccounts) ? q.cooldownAccounts : [],
         quotaIndicator: prefs.quotaIndicator === 'bar' ? 'bar' : 'ring',
         quotaStale: q.stale ? t.stale + ' ' + new Date(q.at).toLocaleTimeString([], { hour12: false }) : '',
+        prefs,
       };
     }
 
-    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, computeView };
+    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, formatLabel, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, alertView, turnPres, computeView };
   })();`;
 }
 
 export const CAPSULE_CSS = `
-  :host { display: inline-flex; align-items: center; flex-shrink: 0; }
+  :host { display: inline-flex; align-items: center; flex-shrink: 0; max-width: 100%; }
   #t3-capsule-strip {
     display: inline-flex; align-items: center; flex-shrink: 0; gap: 2px;
     font-size: 12.5px; line-height: 1; user-select: none; position: relative;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
     color: var(--muted-foreground, #71717a);
+    --dk-row-gap: 4px; --dk-pop-pad: 9px 11px;
   }
+  #t3-capsule-strip[data-density="standard"] { --dk-row-gap: 6px; --dk-pop-pad: 11px 13px; }
+  #t3-capsule-strip[data-density="spacious"] { --dk-row-gap: 8px; --dk-pop-pad: 13px 15px; }
   .dk-grp { position: relative; display: inline-flex; align-items: center; }
+  .dk-grp[hidden] { display: none !important; }
   .dk-pill {
     display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px;
     border: 0; border-radius: 9999px; background: transparent; cursor: pointer;
@@ -357,19 +488,36 @@ export const CAPSULE_CSS = `
   [data-k="pill5h"][data-tone="error"], [data-k="pillWk"][data-tone="error"] { color: #e06c75; }
   .dk-q-pair { display: inline-flex; align-items: center; gap: 4px; }
   .dk-q-pair[hidden] { display: none; }
+
+  /* Request Error / First-Token Queue Wait Pill */
+  [data-el="grpError"] .dk-pill, [data-el="grpError"] .dk-val, [data-el="grpError"] .dk-svg { color: #e06c75; }
+  [data-el="grpError"][data-alert-mode="queue"] .dk-pill,
+  [data-el="grpError"][data-alert-mode="queue"] .dk-val,
+  [data-el="grpError"][data-alert-mode="queue"] .dk-svg { color: #d97706; }
+  [data-el="grpError"] [data-alert-icon] { display: none; }
+  [data-el="grpError"][data-alert-mode="error"] [data-alert-icon="error"],
+  [data-el="grpError"][data-alert-mode="queue"] [data-alert-icon="queue"] { display: inline-block; }
+  .dk-error-pop { width: 248px; }
+  .dk-error-heading { font-weight: 600; margin-bottom: 6px; color: var(--foreground, #18181b); }
+  .dk-error-diagnostic {
+    margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border, rgba(128,128,128,.2));
+    font-size: 11.5px; opacity: 0.85; white-space: pre-wrap; word-break: break-word;
+  }
+  .dk-error-diagnostic:empty { display: none; }
+
   .dk-pop {
     display: none; position: absolute; bottom: calc(100% + 8px); left: 0; margin: 0;
     background: var(--card, #ffffff); color: var(--muted-foreground, #71717a);
     border: 1px solid var(--border, rgba(128, 128, 128, 0.22));
-    border-radius: 10px; padding: 9px 11px; z-index: 999999; font-size: 13px; line-height: 1.35;
+    border-radius: 10px; padding: var(--dk-pop-pad, 9px 11px); z-index: 999999; font-size: 13px; line-height: 1.35;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
-    backdrop-filter: blur(20px); pointer-events: none;
+    backdrop-filter: blur(20px); pointer-events: none; box-sizing: border-box;
   }
   .dk-pop[popover] { position: fixed; inset: auto; margin: 0; }
   .dk-pop[popover]:not(:popover-open) { display: none; }
   .dk-grp:hover .dk-pop, .dk-grp[data-pinned="true"] .dk-pop { display: block; }
   .dk-grp[data-pinned="true"] .dk-pop { pointer-events: auto; }
-  .dk-ctx-pop { width: 236px; }
+  .dk-ctx-pop { width: 244px; }
   .dk-cache-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding-bottom: 6px; margin-bottom: 7px;
@@ -378,6 +526,9 @@ export const CAPSULE_CSS = `
   .dk-cache-left { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; color: var(--foreground, #18181b); }
   .dk-cache-left[data-status="warning"] { color: #d4940a; }
   .dk-cache-left[data-status="cold"] { color: #e06c75; text-decoration: line-through; opacity: 0.75; }
+  .dk-cache-meter { width: 46px; height: 4px; border-radius: 99px; background: rgba(142,142,147,.24); overflow: hidden; display: inline-block; }
+  .dk-cache-meter[hidden] { display: none; }
+  .dk-cache-meter > span { display: block; height: 100%; border-radius: inherit; transition: width .2s ease; }
   .dk-summary-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
   .dk-used-pct > strong { font-weight: 500; color: var(--foreground, #18181b); }
   [data-context-tone="compacted"] .dk-used-pct > strong { color: #4ea84e; font-weight: 600; }
@@ -389,14 +540,25 @@ export const CAPSULE_CSS = `
     width: 100%; height: 4px; background: rgba(142, 142, 147, 0.24); border-radius: 999px;
     display: flex; gap: 1.5px; overflow: hidden; margin-bottom: 8px;
   }
+  .dk-track[hidden] { display: none; }
   [data-context-tone="compacted"] .dk-track { background: rgba(78, 168, 78, 0.22); }
   .dk-seg { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
-  .dk-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .dk-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--dk-row-gap, 4px); }
+  .dk-list[hidden] { display: none; }
+  .dk-list[data-layout="rows"] { grid-template-columns: 1fr; gap: var(--dk-row-gap, 4px); }
   .dk-item-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 5px; align-items: stretch; }
+  .dk-list[data-layout="rows"] .dk-item-row { align-items: center; }
   .dk-bar { width: 2.5px; border-radius: 99px; margin: 2px 0; }
+  .dk-bar[data-marker="dot"] { width: 6px; height: 6px; border-radius: 50%; margin: auto 0; }
   .dk-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .dk-item-label { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dk-item-k { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--foreground, #18181b); opacity: 0.85; }
+  .dk-list[data-layout="rows"] .dk-item-body { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .dk-item-label { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dk-item-k { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--foreground, #18181b); opacity: 0.85; }
+  .dk-item-pct { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.72; }
+  .dk-item-label[hidden], .dk-item-k[hidden], .dk-item-pct[hidden] { display: none; }
+  .dk-turn-block { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border, rgba(128,128,128,0.2)); }
+  .dk-turn-block[hidden] { display: none; }
+  .dk-turn-hdr { font-size: 11px; font-weight: 600; opacity: 0.78; margin-bottom: 5px; color: var(--foreground, #18181b); }
   .dk-gen-row {
     margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border, rgba(128, 128, 128, 0.2));
     display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums;
@@ -440,9 +602,10 @@ export const CAPSULE_CSS = `
   #t3-capsule-strip[data-compact="2"]:not([data-keep-weekly="true"]) [data-el="pairWk"] { display: none; }
   #t3-capsule-strip[data-compact="2"][data-keep-weekly="true"] .dk-pill { padding: 0 4px; gap: 3px; }
   #t3-capsule-strip[data-compact="2"][data-keep-weekly="true"] .dk-pill-quota { gap: 4px; }
-`;
+` + COMPOSER_PICKER_CSS + EFFORT_BAR_CSS;
 
 export const STRIP_HTML = `
+  <div class="dk-mp-wrap" data-el="mpWrap" hidden></div>
   <div class="dk-grp" data-el="grpCtx">
     <button type="button" class="dk-pill" aria-expanded="false">
       <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
@@ -465,6 +628,7 @@ export const STRIP_HTML = `
         <div class="dk-cache-left" data-el="cacheLeft">
           <span data-i18n="cache">cache</span>
           <span data-k="valCacheHit">0%</span>
+          <span class="dk-cache-meter" data-el="cacheMeter" hidden><span data-el="cacheMeterFill"></span></span>
           <span data-el="cacheIcon"></span>
         </div>
         <span data-k="cacheAge"></span>
@@ -473,17 +637,26 @@ export const STRIP_HTML = `
         <div class="dk-used-pct"><strong data-k="usedPct">0%</strong> <span data-i18n="used">used</span></div>
         <div class="dk-used-frac" data-k="usedFrac">0 / --</div>
       </div>
-      <div class="dk-track">
+      <div class="dk-track" data-el="ctxTrack">
         <div class="dk-seg" data-el="segTurn0" style="width:0%;background:#d4940a"></div>
         <div class="dk-seg" data-el="segRead" style="width:0%;background:#388bfd"></div>
         <div class="dk-seg" data-el="segThink" style="width:0%;background:#00b386"></div>
         <div class="dk-seg" data-el="segOut" style="width:0%;background:#e86a24"></div>
       </div>
-      <div class="dk-list">
-        <div class="dk-item-row"><span class="dk-bar" style="background:#d4940a"></span><div class="dk-item-body"><span class="dk-item-label" data-i18n="turn0">turn0</span><span class="dk-item-k" data-k="turn0K">0</span></div></div>
-        <div class="dk-item-row"><span class="dk-bar" style="background:#388bfd"></span><div class="dk-item-body"><span class="dk-item-label" data-i18n="read">read</span><span class="dk-item-k" data-k="readK">0</span></div></div>
-        <div class="dk-item-row"><span class="dk-bar" style="background:#00b386"></span><div class="dk-item-body"><span class="dk-item-label" data-i18n="think">think</span><span class="dk-item-k" data-k="thinkK">0</span></div></div>
-        <div class="dk-item-row"><span class="dk-bar" style="background:#e86a24"></span><div class="dk-item-body"><span class="dk-item-label" data-i18n="write">write</span><span class="dk-item-k" data-k="writeK">0</span></div></div>
+      <div class="dk-list" data-el="ctxList">
+        <div class="dk-item-row"><span class="dk-bar" data-ctx-bar style="background:#d4940a"></span><div class="dk-item-body" data-ctx-body><span class="dk-item-label" data-col="label" data-i18n="turn0">turn0</span><span class="dk-item-k" data-col="value" data-k="turn0K">0</span><span class="dk-item-pct" data-col="percent" data-k="turn0Pct" hidden>0%</span></div></div>
+        <div class="dk-item-row"><span class="dk-bar" data-ctx-bar style="background:#388bfd"></span><div class="dk-item-body" data-ctx-body><span class="dk-item-label" data-col="label" data-i18n="read">read</span><span class="dk-item-k" data-col="value" data-k="readK">0</span><span class="dk-item-pct" data-col="percent" data-k="readPct" hidden>0%</span></div></div>
+        <div class="dk-item-row"><span class="dk-bar" data-ctx-bar style="background:#00b386"></span><div class="dk-item-body" data-ctx-body><span class="dk-item-label" data-col="label" data-i18n="think">think</span><span class="dk-item-k" data-col="value" data-k="thinkK">0</span><span class="dk-item-pct" data-col="percent" data-k="thinkPct" hidden>0%</span></div></div>
+        <div class="dk-item-row"><span class="dk-bar" data-ctx-bar style="background:#e86a24"></span><div class="dk-item-body" data-ctx-body><span class="dk-item-label" data-col="label" data-i18n="write">write</span><span class="dk-item-k" data-col="value" data-k="writeK">0</span><span class="dk-item-pct" data-col="percent" data-k="writePct" hidden>0%</span></div></div>
+      </div>
+      <div class="dk-turn-block" data-el="turnBlock" hidden>
+        <div class="dk-turn-hdr" data-i18n="turnMetrics">Last turn</div>
+        <div class="dk-list" data-el="turnList">
+          <div class="dk-item-row"><span class="dk-bar" data-turn-bar style="background:#8b5cf6"></span><div class="dk-item-body" data-turn-body><span class="dk-item-label" data-col="label" data-i18n="turnElapsed">Elapsed</span><span class="dk-item-k" data-col="value" data-k="turnElapsed">—</span></div></div>
+          <div class="dk-item-row"><span class="dk-bar" data-turn-bar style="background:#388bfd"></span><div class="dk-item-body" data-turn-body><span class="dk-item-label" data-col="label" data-i18n="turnRequests">Requests</span><span class="dk-item-k" data-col="value" data-k="turnRequests">—</span></div></div>
+          <div class="dk-item-row"><span class="dk-bar" data-turn-bar style="background:#00b386"></span><div class="dk-item-body" data-turn-body><span class="dk-item-label" data-col="label" data-i18n="turnThinking">Think</span><span class="dk-item-k" data-col="value" data-k="turnThinking">—</span></div></div>
+          <div class="dk-item-row"><span class="dk-bar" data-turn-bar style="background:#e86a24"></span><div class="dk-item-body" data-turn-body><span class="dk-item-label" data-col="label" data-i18n="turnWrite">Write</span><span class="dk-item-k" data-col="value" data-k="turnWrite">—</span></div></div>
+        </div>
       </div>
       <div class="dk-gen-row" data-el="genRow" hidden>
         <span data-k="genTiming">TTFT —</span>
@@ -504,6 +677,18 @@ export const STRIP_HTML = `
     </button>
     <div class="dk-pop dk-quota-pop" data-el="quotaPop"></div>
   </div>
+  <div class="dk-grp" data-el="grpError" data-alert-mode="none" hidden>
+    <button type="button" class="dk-pill" aria-expanded="false">
+      <svg class="dk-svg" data-alert-icon="error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>
+      <svg class="dk-svg" data-alert-icon="queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+      <span class="dk-val" data-request-error="label"></span>
+    </button>
+    <div class="dk-pop dk-error-pop">
+      <div class="dk-error-heading" data-request-error="heading"></div>
+      <div data-request-error="detail"></div>
+      <div class="dk-error-diagnostic" data-request-error="diagnostic"></div>
+    </div>
+  </div>
 `;
 
 export function buildRuntimeBundle(ownerTs = Date.now()) {
@@ -522,6 +707,23 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     ${pres}
     ${usageUiCode}
     ${sidebarCode}
+    const motionThemesFactory = ${createMotionThemes.toString()};
+    const motionThemes = () => (motionThemes.instance ??= motionThemesFactory());
+    const createUpstreamEffort = ${createUpstreamEffort.toString()};
+    const effortEffects = () => (effortEffects.instance ??= createUpstreamEffort());
+    const EFFORT_BAR_CSS = ${JSON.stringify(EFFORT_BAR_CSS)};
+    ${mountEffortBar.toString()}
+    ${mountOrchestratorSwitch.toString()}
+    const t3ComposerPickerFactory = ${createT3ComposerPicker.toString()};
+    const NATIVE_MODEL_BUBBLE_CSS = ${JSON.stringify(NATIVE_MODEL_BUBBLE_CSS)};
+
+    let nativeModelStyleEl = document.getElementById('t3-capsule-native-layout');
+    if (!nativeModelStyleEl) {
+      nativeModelStyleEl = document.createElement('style');
+      nativeModelStyleEl.id = 't3-capsule-native-layout';
+      (document.head || document.documentElement).appendChild(nativeModelStyleEl);
+    }
+    nativeModelStyleEl.textContent = NATIVE_MODEL_BUBBLE_CSS;
 
     const CSS = ${cssJson};
     const HTML = ${htmlJson};
@@ -630,12 +832,27 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
     }
 
     function normalizeModelEntry(m) {
-      const desc = m?.capabilities?.optionDescriptors?.find(d => d.id === 'thought_level' || d.role === 'reasoning');
+      const descriptors = Array.isArray(m?.capabilities?.optionDescriptors) ? m.capabilities.optionDescriptors : [];
+      const desc = descriptors.find(d => d.id === 'thought_level' || d.id === 'effort' || d.role === 'reasoning');
+      const boolOptions = descriptors
+        .filter(d => d && d.type === 'boolean' && d.id)
+        .map(d => ({ id: String(d.id), label: String(d.label || d.id) }));
+      const effortOptions = Array.isArray(desc?.options)
+        ? desc.options.map(o => ({ id: String(o.id), label: String(o.label || o.id), isDefault: Boolean(o.isDefault) }))
+        : [];
       return {
         slug: String(m?.slug || ''),
         name: String(m?.name || m?.slug || ''),
         isDefault: Boolean(m?.isDefault),
-        effortOptions: Array.isArray(desc?.options) ? desc.options.map(o => ({ id: String(o.id), label: String(o.label || o.id) })) : [],
+        isLegacy: Boolean(m?.isLegacy),
+        effortOptionId: desc?.id ? String(desc.id) : '',
+        effortOptions,
+        effortDescriptor: desc ? {
+          id: String(desc.id),
+          options: effortOptions,
+          currentValue: desc?.currentValue ? String(desc.currentValue) : '',
+        } : null,
+        boolOptions,
         currentValue: desc?.currentValue ? String(desc.currentValue) : '',
       };
     }
@@ -866,13 +1083,13 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             (isActive ? '<span class="dk-q-dot" aria-hidden="true"></span>' : '') + '</div>';
           const sorted = [...(g.buckets || [])].sort((a, b) => (order[a.window] ?? 2) - (order[b.window] ?? 2));
           for (const b of sorted) {
-            const label = b.window === '5h' ? v.t.fiveHours : b.window === 'weekly' ? v.t.weekly : b.displayName;
+            const label = ui.formatLabel(b.window === '5h' ? v.t.fiveHours : b.window === 'weekly' ? v.t.weekly : b.displayName, v.prefs);
             const pct = Math.round((b.remainingFraction || 0) * 100);
             const color = ui.quotaColor(b.remainingFraction);
             const ind = v.quotaIndicator === 'bar'
               ? '<span class="dk-q-meter"><span style="width:' + pct + '%;background:' + color + '"></span></span>'
               : ui.makeRingSvg(b.remainingFraction, 16);
-            const reset = ui.fmtReset(b.resetTime, v.t);
+            const reset = ui.fmtReset(b.resetTime, v.t, Date.now(), v.prefs);
             html += '<div class="dk-q-row"><span>' + ui.escapeHtml(label) + '</span><span class="dk-q-pct">' + pct + '%</span>' + ind + '<span>' + ui.escapeHtml(reset) + '</span></div>';
           }
           html += '</div>';
@@ -889,7 +1106,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
             const ind = v.quotaIndicator === 'bar'
               ? '<span class="dk-q-meter"><span style="width:0%;background:#ef4444"></span></span>'
               : ui.makeRingSvg(0, 16);
-            const reset = ui.fmtReset(b.resetTime, v.t);
+            const reset = ui.fmtReset(b.resetTime, v.t, Date.now(), v.prefs);
             html += '<div class="dk-q-row"><span>' + ui.escapeHtml(label) + '</span><span class="dk-q-pct" style="color:#e06c75">0%</span>' + ind + '<span>' + ui.escapeHtml(reset) + '</span></div>';
           }
           html += '</div>';
@@ -899,12 +1116,18 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       return html;
     }
 
-    function renderHostPayload(host, payload, compactTier) {
+    function renderHostPayload(host, payload, compactTier, targetMeta = null) {
       const strip = host.shadowRoot.getElementById('t3-capsule-strip');
       if (!strip) return;
       strip.dataset.compact = compactTier;
       strip.dataset.keepWeekly = payload?.prefs?.showWeeklyInCompact === true ? 'true' : 'false';
+      const prefs = payload?.prefs || currentPrefs || {};
+      strip.dataset.density = prefs.density || 'compact';
+      strip.dataset.panelLayout = prefs.panelLayout || 'natural';
       if (!payload) return;
+      strip._lastPayload = payload;
+      strip._lastCompactTier = compactTier;
+      strip._lastTargetMeta = targetMeta;
 
       const ui = globalThis.__t3CapsuleUI;
       const v = ui.computeView(payload);
@@ -925,14 +1148,28 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       setText('[data-k="readK"]', v.readK);
       setText('[data-k="thinkK"]', v.thinkK);
       setText('[data-k="writeK"]', v.writeK);
+      setText('[data-k="turn0Pct"]', v.turn0Pct);
+      setText('[data-k="readPct"]', v.readPct);
+      setText('[data-k="thinkPct"]', v.thinkPct);
+      setText('[data-k="writePct"]', v.writePct);
       setText('[data-k="genTiming"]', v.t.ttft + ' ' + v.timingVal);
       setText('[data-k="genSpeed"]', v.speedVal);
       setText('[data-k="pill5h"]', v.pill5h);
       setText('[data-k="pillWk"]', v.pillWk);
+      if (v.turnView) {
+        setText('[data-k="turnElapsed"]', v.turnView.elapsed);
+        setText('[data-k="turnRequests"]', v.turnView.requests);
+        setText('[data-k="turnThinking"]', v.turnView.thinking);
+        setText('[data-k="turnWrite"]', v.turnView.write);
+      }
 
       for (const node of strip.querySelectorAll('[data-i18n]')) {
-        const val = v.t[node.dataset.i18n];
-        if (val && node.textContent !== val) node.textContent = val;
+        const rawVal = v.t[node.dataset.i18n];
+        if (!rawVal) continue;
+        const val = ['cache', 'turn0', 'read', 'think', 'write', 'used', 'turnMetrics', 'turnElapsed', 'turnRequests', 'turnThinking', 'turnWrite'].includes(node.dataset.i18n)
+          ? ui.formatLabel(rawVal, prefs)
+          : rawVal;
+        if (node.textContent !== val) node.textContent = val;
       }
 
       const speedEl = strip.querySelector('[data-el="pillSpeed"]');
@@ -943,7 +1180,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         speedEl.dataset.effects = v.speedEffects ? 'true' : 'false';
       }
 
-      const iconHtml = cacheIconHtml(v.cacheStatus);
+      const iconHtml = v.cacheIndicator === 'ring'
+        ? ui.makeRingSvg(v.cacheProgressFrac, 12, v.cacheProgressColor)
+        : cacheIconHtml(v.cacheStatus);
       const pillCacheEl = strip.querySelector('[data-el="pillCache"]');
       if (pillCacheEl) pillCacheEl.hidden = !v.hasFooterCache;
       const pillCacheBody = strip.querySelector('[data-el="pillCacheBody"]');
@@ -954,14 +1193,62 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
       const cacheLeft = strip.querySelector('[data-el="cacheLeft"]');
       if (cacheLeft) cacheLeft.dataset.status = v.cacheStatus;
+      const cacheMeter = strip.querySelector('[data-el="cacheMeter"]');
+      const cacheMeterFill = strip.querySelector('[data-el="cacheMeterFill"]');
+      if (cacheMeter && cacheMeterFill) {
+        cacheMeter.hidden = v.cacheIndicator !== 'bar';
+        if (!cacheMeter.hidden) {
+          cacheMeterFill.style.width = v.cacheProgressPct;
+          cacheMeterFill.style.backgroundColor = v.cacheProgressColor;
+        }
+      }
       const cacheIcon = strip.querySelector('[data-el="cacheIcon"]');
-      if (cacheIcon && cacheIcon.innerHTML !== iconHtml) cacheIcon.innerHTML = iconHtml;
+      if (cacheIcon) {
+        cacheIcon.hidden = v.cacheIndicator === 'bar';
+        if (!cacheIcon.hidden && cacheIcon.innerHTML !== iconHtml) cacheIcon.innerHTML = iconHtml;
+      }
 
       const setW = (sel, w) => { const el = strip.querySelector(sel); if (el) el.style.width = w; };
       setW('[data-el="segTurn0"]', v.segTurn0W);
       setW('[data-el="segRead"]', v.segReadW);
       setW('[data-el="segThink"]', v.segThinkW);
       setW('[data-el="segOut"]', v.segOutW);
+
+      const showBreakdown = prefs.showContextBreakdown !== false;
+      const ctxTrack = strip.querySelector('[data-el="ctxTrack"]');
+      const ctxList = strip.querySelector('[data-el="ctxList"]');
+      if (ctxTrack) ctxTrack.hidden = !showBreakdown;
+      if (ctxList) {
+        ctxList.hidden = !showBreakdown;
+        ctxList.dataset.layout = prefs.contextLayout === 'rows' ? 'rows' : 'columns';
+      }
+      const ctxMarker = prefs.contextMarker === 'dot' ? 'dot' : 'square';
+      for (const bar of strip.querySelectorAll('[data-ctx-bar]')) bar.dataset.marker = ctxMarker;
+
+      const orderMap = {};
+      String(prefs.columnOrder || 'label,value,percent').split(',').forEach((k, idx) => { orderMap[k.trim()] = String(idx); });
+      const showLbl = prefs.columnLabel !== false;
+      const showVal = prefs.columnValue !== false;
+      const showPct = prefs.columnPercent === true;
+      for (const body of strip.querySelectorAll('[data-ctx-body], [data-turn-body]')) {
+        for (const child of body.children) {
+          const col = child.dataset?.col;
+          if (!col) continue;
+          if (orderMap[col] !== undefined) child.style.order = orderMap[col];
+          if (body.hasAttribute('data-ctx-body')) {
+            if (col === 'label') child.hidden = !showLbl;
+            if (col === 'value') child.hidden = !showVal;
+            if (col === 'percent') child.hidden = !showPct;
+          }
+        }
+      }
+
+      const turnBlock = strip.querySelector('[data-el="turnBlock"]');
+      const turnList = strip.querySelector('[data-el="turnList"]');
+      if (turnBlock) turnBlock.hidden = !v.hasTurnMetrics;
+      if (turnList) turnList.dataset.layout = prefs.turnLayout === 'rows' ? 'rows' : 'columns';
+      const tMarker = prefs.turnMarker === 'dot' ? 'dot' : 'square';
+      for (const bar of strip.querySelectorAll('[data-turn-bar]')) bar.dataset.marker = tMarker;
 
       const genRow = strip.querySelector('[data-el="genRow"]');
       if (genRow) genRow.hidden = !v.hasRequestMetrics;
@@ -980,6 +1267,113 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       const quotaPop = strip.querySelector('[data-el="quotaPop"]');
       const qHtml = renderQuotaHtml(v, ui);
       if (quotaPop && quotaPop.innerHTML !== qHtml) quotaPop.innerHTML = qHtml;
+
+      // Alert pill (Request failure / First-token queue wait)
+      const grpError = strip.querySelector('[data-el="grpError"]');
+      if (grpError) {
+        const av = v.alert || { mode: 'none', visible: false };
+        grpError.hidden = !av.visible;
+        grpError.dataset.alertMode = av.mode;
+        for (const node of grpError.querySelectorAll('[data-request-error]')) {
+          const val = av[node.dataset.requestError] || '';
+          if (node.textContent !== val) node.textContent = val;
+        }
+        const errBtn = grpError.querySelector('.dk-pill');
+        if (errBtn && av.visible) {
+          const prefix = av.mode === 'queue' ? v.t.queueHeading : v.t.requestFailure;
+          errBtn.setAttribute('aria-label', prefix + ': ' + av.label);
+        }
+      }
+
+      // Live tick interval for queue wait seconds when wait countdown is active
+      const liveWaitActive = Boolean(payload?.turnQueue && !payload.turnQueue.turnTerminal && Number(payload.turnQueue.waitingSinceMs) > 0 && (payload.isRunning || payload.turnQueue.hasPendingPlanner));
+      if (liveWaitActive && !strip._queueTickTimer) {
+        strip._queueTickTimer = setInterval(() => {
+          if (strip.isConnected && strip._lastPayload) {
+            renderHostPayload(host, strip._lastPayload, strip._lastCompactTier || '0', strip._lastTargetMeta);
+          }
+        }, 1000);
+      } else if (!liveWaitActive && strip._queueTickTimer) {
+        clearInterval(strip._queueTickTimer);
+        strip._queueTickTimer = 0;
+      }
+
+      // Enhanced Composer Model Capsule + Effort Slider + Orchestrator 3D Switch
+      const mpWrap = strip.querySelector('[data-el="mpWrap"]');
+      const activeCatalog = targetMeta?.catalog || latestCatalog;
+      const canEnhancePicker = Boolean(
+        prefs.modelEffortPicker !== false &&
+        activeCatalog?.instances?.length &&
+        typeof liveModelSelectFn === 'function'
+      );
+      if (targetMeta?.controls) {
+        const footerScope = targetMeta.footer || targetMeta.controls;
+        if (prefs.hideModelTags) footerScope.setAttribute('data-t3-hide-tags', 'true');
+        else footerScope.removeAttribute('data-t3-hide-tags');
+        const trig = qFirst(targetMeta.controls, ADAPTER.selectors.modelTrigger);
+        if (canEnhancePicker && trig) {
+          trig.setAttribute('data-t3-native-model-trigger', 'true');
+          footerScope.setAttribute('data-t3-composer-picker', 'enhanced');
+        } else {
+          footerScope.removeAttribute('data-t3-composer-picker');
+          if (trig) trig.removeAttribute('data-t3-native-model-trigger');
+        }
+      }
+      if (mpWrap) {
+        if (canEnhancePicker) {
+          if (!strip._modelPickerHost) {
+            const factory = t3ComposerPickerFactory({
+              effortEffects,
+              motionThemes,
+              mountEffortBar,
+              mountOrchestratorSwitch,
+              escapeHtml: ui.escapeHtml,
+            });
+            strip._modelPickerHost = factory.createPickerHost(mpWrap, {
+              onSelectModel(instanceId, modelSlug, options) {
+                if (typeof liveModelSelectFn !== 'function') return;
+                try {
+                  if (options) liveModelSelectFn(instanceId, modelSlug, { focusComposer: false, modelOptions: options });
+                  else liveModelSelectFn(instanceId, modelSlug, { focusComposer: false });
+                } catch {}
+              },
+              onCommitPref(patch) {
+                if (!patch || typeof patch !== 'object') return;
+                currentPrefs = { ...currentPrefs, ...patch };
+                pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
+                if (latestPayload) mountAndRenderBottom(latestPayload);
+              },
+            });
+          }
+          mpWrap.hidden = false;
+          strip._modelPickerHost.update({
+            prefs,
+            catalog: activeCatalog,
+            modelSelection: targetMeta?.modelSelection || payload?.modelSelection || {
+              instanceId: payload?.providerInstanceId || '',
+              model: payload?.modelText || payload?.model || '',
+            },
+            modelText: payload?.modelText || payload?.model || '',
+            exhaustions: payload?.exhaustions || [],
+          });
+        } else {
+          mpWrap.hidden = true;
+          strip._modelPickerHost?.dispose?.();
+          strip._modelPickerHost = null;
+        }
+      }
+
+      if (prefs.panelLayout === 'matched') {
+        const pops = [...strip.querySelectorAll('.dk-pop')].filter(p => !p.closest('.dk-grp')?.hidden);
+        for (const p of pops) p.style.height = '';
+        if (pops.length > 1) {
+          let maxH = 0;
+          for (const p of pops) maxH = Math.max(maxH, p.scrollHeight || 0);
+          if (maxH > 0) for (const p of pops) p.style.height = maxH + 'px';
+        }
+      } else {
+        for (const p of strip.querySelectorAll('.dk-pop')) p.style.height = '';
+      }
 
       strip._layoutPopovers?.();
     }
@@ -1044,15 +1438,33 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       document.addEventListener('keydown', onKeyDown);
       strip._cleanup = () => {
         closePinned();
+        if (strip._queueTickTimer) { clearInterval(strip._queueTickTimer); strip._queueTickTimer = 0; }
+        strip._modelPickerHost?.dispose?.();
+        strip._modelPickerHost = null;
         document.removeEventListener('click', onDocClick);
         document.removeEventListener('keydown', onKeyDown);
       };
     }
 
+    function clearNativePickerAttrs() {
+      for (const el of document.querySelectorAll('[data-t3-composer-picker]')) el.removeAttribute('data-t3-composer-picker');
+      for (const el of document.querySelectorAll('[data-t3-native-model-trigger]')) el.removeAttribute('data-t3-native-model-trigger');
+      for (const el of document.querySelectorAll('[data-t3-hide-tags]')) el.removeAttribute('data-t3-hide-tags');
+    }
+
     function unmountSlot(slotId) {
       const host = hostsBySlot.get(slotId);
       if (host) {
-        host.shadowRoot?.getElementById('t3-capsule-strip')?._cleanup?.();
+        const strip = host.shadowRoot?.getElementById('t3-capsule-strip');
+        strip?._cleanup?.();
+        const meta = strip?._lastTargetMeta;
+        if (meta?.footer || meta?.controls) {
+          const scope = meta.footer || meta.controls;
+          scope.removeAttribute?.('data-t3-composer-picker');
+          scope.removeAttribute?.('data-t3-hide-tags');
+          const trig = qFirst(meta.controls, ADAPTER.selectors.modelTrigger);
+          trig?.removeAttribute?.('data-t3-native-model-trigger');
+        }
         host.remove();
         hostsBySlot.delete(slotId);
       }
@@ -1060,6 +1472,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
     function unmountBottomHosts() {
       for (const slotId of [...hostsBySlot.keys()]) unmountSlot(slotId);
+      clearNativePickerAttrs();
       for (const stray of document.querySelectorAll('.t3-capsule-host, #t3-capsule-host')) {
         stray.shadowRoot?.getElementById('t3-capsule-strip')?._cleanup?.();
         stray.remove();
@@ -1117,12 +1530,35 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         const slotData = payloadMap?.slots
           ? (payloadMap.slots[slotId] || (target.threadId && payloadMap.byThread?.[target.threadId]) || null)
           : payloadMap;
-        renderHostPayload(host, slotData, compactTier);
+        renderHostPayload(host, slotData, compactTier, target);
       }
       return true;
     }
 
     // ---- Right-side Panel Manager ----
+    const commitPrefsFromUi = patch => {
+      if (!patch || typeof patch !== 'object') return;
+      currentPrefs = { ...currentPrefs, ...patch };
+      pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
+      try { effortEffects().applySidecarPrefs(currentPrefs, window); } catch {}
+      if (latestPayload) {
+        mountAndRenderBottom(latestPayload);
+        const primaryData = latestPayload?.primary || (latestPayload?.slots ? Object.values(latestPayload.slots)[0] : latestPayload);
+        updateTopbarStatus(primaryData, hostsBySlot.size > 0);
+        sidebarInstance?.update({
+          data: primaryData,
+          prefs: currentPrefs,
+          catalog: latestCatalog,
+          bridgePort: currentBridgePort,
+        });
+      }
+      if ('showRightSidebar' in patch || 'rightSidebarWidth' in patch) {
+        if ('showRightSidebar' in patch) dockForcedOpen = patch.showRightSidebar !== false;
+        syncRightPanel();
+      }
+    };
+    window.__t3CapsuleCommitFx = commitPrefsFromUi;
+
     function ensureSidebarInstance() {
       if (!rightHostEl) {
         rightHostEl = document.createElement('div');
@@ -1131,20 +1567,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         rightHostEl.style.cssText = 'flex:1 1 auto;min-height:0;height:100%;display:block;overflow:hidden;';
         const shadow = rightHostEl.attachShadow({ mode: 'open' });
         sidebarInstance = globalThis.__t3CapsuleSidebar.mount(shadow, {
-          onSaveSettings(patch) {
-            if (!patch || typeof patch !== 'object') return;
-            currentPrefs = { ...currentPrefs, ...patch };
-            pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
-            if (('showSideChatCapsules' in patch || 'showWeeklyInCompact' in patch || 'hideUnavailableQuota' in patch) && latestPayload) {
-              mountAndRenderBottom(latestPayload);
-              const primaryData = latestPayload?.primary || (latestPayload?.slots ? Object.values(latestPayload.slots)[0] : latestPayload);
-              updateTopbarStatus(primaryData, hostsBySlot.size > 0);
-            }
-            if ('showRightSidebar' in patch || 'rightSidebarWidth' in patch) {
-              if ('showRightSidebar' in patch) dockForcedOpen = patch.showRightSidebar !== false;
-              syncRightPanel();
-            }
-          },
+          onSaveSettings: commitPrefsFromUi,
           onSelectModel(instanceId, modelSlug, options) {
             if (typeof liveModelSelectFn !== 'function') return;
             try {
@@ -1650,7 +2073,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       },
       apply(payload) {
         latestPayload = payload;
-        if (payload?.prefs) currentPrefs = { ...currentPrefs, ...payload.prefs };
+        if (payload?.prefs) {
+          currentPrefs = { ...currentPrefs, ...payload.prefs };
+          try { effortEffects().applySidecarPrefs(currentPrefs, window); } catch {}
+        }
         if (payload?.bridgePort !== undefined) currentBridgePort = payload.bridgePort;
         syncRightPanel();
         const primaryData = payload?.primary || (payload?.slots ? Object.values(payload.slots)[0] : payload);
@@ -1747,6 +2173,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (pauseTimer) clearTimeout(pauseTimer);
         window.removeEventListener('resize', scheduleCheckLayout);
         unmountAll();
+        document.getElementById('t3-capsule-native-layout')?.remove();
+        if (window.__t3CapsuleCommitFx) delete window.__t3CapsuleCommitFx;
         if (globalThis.__t3CapsuleDeck?.owner === OWNER) delete globalThis.__t3CapsuleDeck;
       },
     };

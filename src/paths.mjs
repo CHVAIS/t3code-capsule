@@ -31,6 +31,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   cacheWarnMin: 3,
   cacheColdMin: 4,
   showContextWarnings: true,
+  showRequestErrors: true,
+  showQueueWarnings: true,
+  queueWarnSec: 30,
   autoCompactEnabled: true,
   autoCompactThresholdPct: 85,
   showRightSidebar: true,
@@ -42,8 +45,20 @@ export const DEFAULT_CONFIG = Object.freeze({
   showUsageActivity: true,
   showModelUsage: true,
   usageScope: 't3',
+  modelEffortPicker: true,
+  hideModelTags: false,
+  hideDefaultEffort: false,
+  customizeModelList: false,
+  hiddenModels: Object.freeze([]),
+  showEffortBar: true,
   showModelDots: true,
   effortTheme: 'auto',
+  geminiTheme: 'physical',
+  claudeTheme: 'matrix',
+  codexTheme: 'nebula',
+  orchestratorMode: 'follow',
+  orchestrator3dStyle: 'helix',
+  orchestratorIcon: 'prism',
   effortMotion: 'fast',
   effortTicks: 'highlight',
   quotaStaleLimitSec: 180,
@@ -81,6 +96,12 @@ const CONFIG_CHOICES = Object.freeze({
   ],
   usageScope: ['t3', 'all'],
   effortTheme: ['auto', 'gemini', 'claude', 'codex'],
+  geminiTheme: ['physical', 'ribbon', 'nebula'],
+  claudeTheme: ['matrix', 'bars', 'spark'],
+  codexTheme: ['nebula', 'beam', 'orb'],
+  orchestratorMode: ['follow', 'dock', 'custom3d'],
+  orchestrator3dStyle: ['chamber', 'helix', 'orbital', 'c-matrix', 'c-louver', 'c-spark', 'nebula', 'beam', 'orb'],
+  orchestratorIcon: ['prism', 'gravity', 'semicircle', 'none'],
   effortMotion: ['fast', 'full'],
   effortTicks: ['highlight', 'dim', 'hidden'],
 });
@@ -91,6 +112,8 @@ const CONFIG_BOOLEANS = Object.freeze([
   'speedEffects',
   'showCacheWarnings',
   'showContextWarnings',
+  'showRequestErrors',
+  'showQueueWarnings',
   'autoCompactEnabled',
   'showContextBreakdown',
   'columnLabel',
@@ -105,6 +128,11 @@ const CONFIG_BOOLEANS = Object.freeze([
   'showTurnMetrics',
   'showUsageActivity',
   'showModelUsage',
+  'modelEffortPicker',
+  'hideModelTags',
+  'hideDefaultEffort',
+  'customizeModelList',
+  'showEffortBar',
   'showModelDots',
   'enableAntigravityCdpBridge',
   'enableAgyCliQuotaBridge',
@@ -114,6 +142,7 @@ const CONFIG_BOOLEANS = Object.freeze([
 const CONFIG_INTEGERS = Object.freeze({
   cacheWarnMin: [1, 998],
   cacheColdMin: [2, 999],
+  queueWarnSec: [1, 999],
   autoCompactThresholdPct: [50, 95],
   rightSidebarWidth: [260, 620],
   quotaStaleLimitSec: [60, 3600],
@@ -127,21 +156,44 @@ const CONFIG_STRINGS = Object.freeze(['quotaUrl', 'quotaToken']);
 
 export function validateConfigPatch(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const aliased = { ...raw };
+  if (typeof aliased.showCacheHitInFooter === 'boolean' && typeof aliased.showCacheInFooter !== 'boolean') {
+    aliased.showCacheInFooter = aliased.showCacheHitInFooter;
+  }
+  if (typeof aliased.speedAnimation === 'boolean' && typeof aliased.speedEffects !== 'boolean') {
+    aliased.speedEffects = aliased.speedAnimation;
+  }
+  if (typeof aliased.theme === 'string' && !aliased.effortTheme) aliased.effortTheme = aliased.theme;
+  if (typeof aliased.motion === 'string' && !aliased.effortMotion) aliased.effortMotion = aliased.motion;
+  if (typeof aliased.ticks === 'string' && !aliased.effortTicks) aliased.effortTicks = aliased.ticks;
   const out = {};
   for (const [key, allowed] of Object.entries(CONFIG_CHOICES)) {
-    if (allowed.includes(raw[key])) out[key] = raw[key];
+    if (allowed.includes(aliased[key])) out[key] = aliased[key];
   }
   for (const key of CONFIG_BOOLEANS) {
-    if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    if (typeof aliased[key] === 'boolean') out[key] = aliased[key];
   }
   for (const [key, [min, max]] of Object.entries(CONFIG_INTEGERS)) {
-    const val = raw[key];
+    const val = aliased[key];
     if (typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max) {
       out[key] = val;
     }
   }
   for (const key of CONFIG_STRINGS) {
-    if (typeof raw[key] === 'string') out[key] = raw[key].trim().slice(0, 1024);
+    if (typeof aliased[key] === 'string') out[key] = aliased[key].trim().slice(0, 1024);
+  }
+  if (Array.isArray(aliased.hiddenModels)) {
+    const seen = new Set();
+    const list = [];
+    for (const item of aliased.hiddenModels) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim().slice(0, 120);
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      list.push(trimmed);
+      if (list.length >= 200) break;
+    }
+    out.hiddenModels = list;
   }
   return out;
 }

@@ -32,19 +32,24 @@ import {
 } from './paths.mjs';
 import { createQuotaProvider, toT3HttpQuotaResponse } from './quota.mjs';
 import { readAsarPackageVersion, resolveT3SqliteTables } from './t3_adapter.mjs';
-import { inspectThread, readConversationUsage, readT3FallbackUsage } from './telemetry.mjs';
+import { getAntigravityDbHealth, inspectThread, readConversationUsage, readT3FallbackUsage } from './telemetry.mjs';
 import { createUsageHistory } from './usage_history.mjs';
 
 const SAFE_UI_PATCH_KEYS = new Set([
   'language', 'settingsLanguage', 'panelLayout', 'density', 'quotaIndicator', 'cacheIndicator',
   'labelCase', 'resetFormat', 'contextLayout', 'turnLayout', 'contextMarker', 'turnMarker',
   'showContextBreakdown', 'columnLabel', 'columnValue', 'columnPercent', 'columnOrder',
-  'highlightActiveModel', 'hideUnavailableQuota', 'showCacheInFooter', 'showSpeed', 'speedEffects',
+  'highlightActiveModel', 'hideUnavailableQuota', 'showCacheInFooter', 'showCacheHitInFooter',
+  'showSpeed', 'speedEffects', 'speedAnimation',
   'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin', 'showContextWarnings',
+  'showRequestErrors', 'showQueueWarnings', 'queueWarnSec',
   'autoCompactEnabled', 'autoCompactThresholdPct', 'showRightSidebar',
   'rightSidebarWidth', 'showSideChatCapsules', 'showWeeklyInCompact', 'showRequestMetrics', 'showTurnMetrics',
-  'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots', 'effortTheme',
-  'effortMotion', 'effortTicks',
+  'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots',
+  'modelEffortPicker', 'hideModelTags', 'hideDefaultEffort', 'customizeModelList', 'hiddenModels', 'showEffortBar',
+  'effortTheme', 'geminiTheme', 'claudeTheme', 'codexTheme',
+  'orchestratorMode', 'orchestrator3dStyle', 'orchestratorIcon',
+  'effortMotion', 'effortTicks', 'theme', 'motion', 'ticks',
 ]);
 
 export function sanitizePublicSettings(config = {}) {
@@ -933,13 +938,21 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (seenNative.length) activeNativeIds = seenNative;
 
         const freshPrefs = sanitizePublicSettings(config);
+        const primaryOut = primarySlot || Object.values(slots)[0] || null;
+        if (primaryOut && !primaryOut.health) {
+          const s4 = getAntigravityDbHealth();
+          if (s4) primaryOut.health = s4;
+          else if (!existsSync(resolveT3StateDbPath(userDataDir)) && resolveUsageDirectories(userDataDir, config.usageScope).length === 0) {
+            primaryOut.health = { code: 'S3' };
+          }
+        }
         lastSummary.threadId = state.threadId || '';
         lastSummary.composers = composers.length;
 
         const json = JSON.stringify({
           slots,
           byThread,
-          primary: primarySlot || Object.values(slots)[0] || null,
+          primary: primaryOut,
           prefs: freshPrefs,
           bridgePort: config.httpBridgePort,
         });
