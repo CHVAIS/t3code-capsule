@@ -7,8 +7,14 @@ import { fileURLToPath } from 'node:url';
 export const DEFAULT_CONFIG = Object.freeze({
   language: 'en',
   settingsLanguage: 'zh-CN',
+  fontFamily: 'sourceHan',
+  customLatinFont: '',
+  customCjkFont: '',
   panelLayout: 'natural',
   density: 'compact',
+  panelAnimation: 'fast',
+  panelShadow: 'rich',
+  hoverModelMenu: false,
   quotaIndicator: 'ring',
   cacheIndicator: 'icon',
   labelCase: 'lowercase',
@@ -25,12 +31,15 @@ export const DEFAULT_CONFIG = Object.freeze({
   highlightActiveModel: false,
   hideUnavailableQuota: true,
   showCacheInFooter: true,
+  cacheHitDecimal: false,
   showSpeed: true,
   speedEffects: true,
   showCacheWarnings: true,
   cacheWarnMin: 3,
   cacheColdMin: 4,
   showContextWarnings: true,
+  contextWarnPct: 75,
+  contextCriticalPct: 90,
   showRequestErrors: true,
   showQueueWarnings: true,
   queueWarnSec: 30,
@@ -40,12 +49,18 @@ export const DEFAULT_CONFIG = Object.freeze({
   showRightSidebar: true,
   rightSidebarWidth: 332,
   showSideChatCapsules: true,
+  showTimeline: true,
   showWeeklyInCompact: false,
   showRequestMetrics: true,
+  showAvgTps: false,
   showTurnMetrics: false,
+  showCompactionCount: false,
+  showConversationUsage: false,
   showUsageActivity: true,
   showModelUsage: true,
   usageScope: 't3',
+  themeColor: 'blue',
+  customBubbleColorEnabled: false,
   modelEffortPicker: true,
   hideModelTags: false,
   hideDefaultEffort: false,
@@ -62,6 +77,24 @@ export const DEFAULT_CONFIG = Object.freeze({
   orchestratorIcon: 'prism',
   effortMotion: 'fast',
   effortTicks: 'highlight',
+  launchPanel: false,
+  launchLayout: 'side',
+  launchWallpaper: 'none',
+  launchShowQuota: true,
+  launchShowUsage: true,
+  launchShowHeatmap: true,
+  launchShowModels: true,
+  launchPanelWidth: 780,
+  launchPanelHeight: 0,
+  launchImageWidth: 40,
+  launchImageFade: 42,
+  launchFocusY: 20,
+  launchGreeting: '',
+  inputPet: false,
+  inputPetKind: 'sprite',
+  inputPetSize: 64,
+  inputPetImages: Object.freeze([]),
+  showDesktopPet: false,
   quotaStaleLimitSec: 180,
   enableAntigravityCdpBridge: true,
   enableAgyCliQuotaBridge: true,
@@ -77,8 +110,11 @@ export const DEFAULT_CONFIG = Object.freeze({
 const CONFIG_CHOICES = Object.freeze({
   language: ['en', 'zh-CN', 'zh-TW'],
   settingsLanguage: ['en', 'zh-CN', 'zh-TW'],
+  fontFamily: ['sourceHan', 'googleSans', 'system', 'custom'],
   panelLayout: ['natural', 'matched'],
   density: ['compact', 'standard', 'spacious'],
+  panelAnimation: ['none', 'slow', 'fast'],
+  panelShadow: ['none', 'subtle', 'rich'],
   quotaIndicator: ['ring', 'bar'],
   cacheIndicator: ['icon', 'ring', 'bar'],
   labelCase: ['lowercase', 'titlecase'],
@@ -96,6 +132,7 @@ const CONFIG_CHOICES = Object.freeze({
     'percent,value,label',
   ],
   usageScope: ['t3', 'all'],
+  themeColor: ['blue', 'green', 'amber', 'rose', 'violet', 'teal'],
   effortTheme: ['auto', 'gemini', 'claude', 'codex'],
   geminiTheme: ['physical', 'ribbon', 'nebula'],
   claudeTheme: ['matrix', 'bars', 'spark'],
@@ -105,10 +142,15 @@ const CONFIG_CHOICES = Object.freeze({
   orchestratorIcon: ['prism', 'gravity', 'semicircle', 'none'],
   effortMotion: ['fast', 'full'],
   effortTicks: ['highlight', 'dim', 'hidden'],
+  launchLayout: ['side', 'overlay'],
+  launchWallpaper: ['none', 'custom'],
+  inputPetKind: ['sprite', 'custom'],
 });
 
 const CONFIG_BOOLEANS = Object.freeze([
+  'hoverModelMenu',
   'showCacheInFooter',
+  'cacheHitDecimal',
   'showSpeed',
   'speedEffects',
   'showCacheWarnings',
@@ -124,17 +166,29 @@ const CONFIG_BOOLEANS = Object.freeze([
   'hideUnavailableQuota',
   'showRightSidebar',
   'showSideChatCapsules',
+  'showTimeline',
   'showWeeklyInCompact',
   'showRequestMetrics',
+  'showAvgTps',
   'showTurnMetrics',
+  'showCompactionCount',
+  'showConversationUsage',
   'showUsageActivity',
   'showModelUsage',
+  'customBubbleColorEnabled',
   'modelEffortPicker',
   'hideModelTags',
   'hideDefaultEffort',
   'customizeModelList',
   'showEffortBar',
   'showModelDots',
+  'launchPanel',
+  'launchShowQuota',
+  'launchShowUsage',
+  'launchShowHeatmap',
+  'launchShowModels',
+  'inputPet',
+  'showDesktopPet',
   'enableAntigravityCdpBridge',
   'enableAgyCliQuotaBridge',
   'autoLaunchAntigravityForQuota',
@@ -143,10 +197,18 @@ const CONFIG_BOOLEANS = Object.freeze([
 const CONFIG_INTEGERS = Object.freeze({
   cacheWarnMin: [1, 998],
   cacheColdMin: [2, 999],
+  contextWarnPct: [1, 98],
+  contextCriticalPct: [2, 99],
   queueWarnSec: [1, 999],
   autoCompactThresholdPct: [50, 95],
   autoCompactThresholdK: [0, 2000],
   rightSidebarWidth: [260, 620],
+  launchPanelWidth: [560, 960],
+  launchPanelHeight: [0, 640],
+  launchImageWidth: [28, 52],
+  launchImageFade: [0, 100],
+  launchFocusY: [0, 100],
+  inputPetSize: [40, 112],
   quotaStaleLimitSec: [60, 3600],
   agyCliQuotaIntervalSec: [30, 600],
   httpBridgePort: [0, 65535],
@@ -155,6 +217,9 @@ const CONFIG_INTEGERS = Object.freeze({
 });
 
 const CONFIG_STRINGS = Object.freeze(['quotaUrl', 'quotaToken']);
+const PET_IMAGE_STATES = Object.freeze(['idle', 'running', 'done', 'failed', 'sleeping']);
+const cleanFontString = value => String(value).replace(/[;{}\r\n]/g, '').trim().slice(0, 120);
+const cleanGreeting = value => String(value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
 
 export function validateConfigPatch(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -168,6 +233,10 @@ export function validateConfigPatch(raw = {}) {
   if (typeof aliased.theme === 'string' && !aliased.effortTheme) aliased.effortTheme = aliased.theme;
   if (typeof aliased.motion === 'string' && !aliased.effortMotion) aliased.effortMotion = aliased.motion;
   if (typeof aliased.ticks === 'string' && !aliased.effortTicks) aliased.effortTicks = aliased.ticks;
+  if (typeof aliased.customFont === 'string' && typeof aliased.customLatinFont !== 'string') {
+    aliased.customLatinFont = aliased.customFont;
+  }
+  if (aliased.launchLayout === 'stacked') aliased.launchLayout = 'overlay';
   const out = {};
   for (const [key, allowed] of Object.entries(CONFIG_CHOICES)) {
     if (allowed.includes(aliased[key])) out[key] = aliased[key];
@@ -184,6 +253,12 @@ export function validateConfigPatch(raw = {}) {
   for (const key of CONFIG_STRINGS) {
     if (typeof aliased[key] === 'string') out[key] = aliased[key].trim().slice(0, 1024);
   }
+  for (const key of ['customLatinFont', 'customCjkFont']) {
+    if (typeof aliased[key] === 'string') out[key] = cleanFontString(aliased[key]);
+  }
+  if (typeof aliased.launchGreeting === 'string') {
+    out.launchGreeting = cleanGreeting(aliased.launchGreeting);
+  }
   if (Array.isArray(aliased.hiddenModels)) {
     const seen = new Set();
     const list = [];
@@ -197,6 +272,9 @@ export function validateConfigPatch(raw = {}) {
     }
     out.hiddenModels = list;
   }
+  if (Array.isArray(aliased.inputPetImages)) {
+    out.inputPetImages = PET_IMAGE_STATES.filter(state => aliased.inputPetImages.includes(state));
+  }
   return out;
 }
 
@@ -207,12 +285,22 @@ export function normalizeConfig(raw = {}) {
     if (next.cacheWarnMin < 999) next.cacheColdMin = next.cacheWarnMin + 1;
     else next.cacheWarnMin = next.cacheColdMin - 1;
   }
+  if (next.contextCriticalPct <= next.contextWarnPct) {
+    if (next.contextWarnPct < 99) next.contextCriticalPct = next.contextWarnPct + 1;
+    else next.contextWarnPct = next.contextCriticalPct - 1;
+  }
   if (next.showSpeed === false) next.speedEffects = false;
+  next.hiddenModels = [...(next.hiddenModels || [])];
+  next.inputPetImages = [...(next.inputPetImages || [])];
   return next;
 }
 
 export function resolvePackageRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..');
+}
+
+export function resolveCapsuleDataDir(rootDir = resolvePackageRoot()) {
+  return join(rootDir, '.capsule-data');
 }
 
 export function resolveT3UserDataDir(env = process.env) {
@@ -463,6 +551,11 @@ export function saveConfig(patch = {}, rootDir = resolvePackageRoot(), env = pro
     valid.cacheWarnMin = Math.max(1, valid.cacheColdMin - 1);
   } else if ('cacheWarnMin' in valid && !('cacheColdMin' in valid) && valid.cacheWarnMin >= current.cacheColdMin) {
     valid.cacheColdMin = Math.min(999, valid.cacheWarnMin + 1);
+  }
+  if ('contextCriticalPct' in valid && !('contextWarnPct' in valid) && valid.contextCriticalPct <= current.contextWarnPct) {
+    valid.contextWarnPct = Math.max(1, valid.contextCriticalPct - 1);
+  } else if ('contextWarnPct' in valid && !('contextCriticalPct' in valid) && valid.contextWarnPct >= current.contextCriticalPct) {
+    valid.contextCriticalPct = Math.min(99, valid.contextWarnPct + 1);
   }
   const next = normalizeConfig({ ...current, ...valid });
   mkdirSync(dirname(configPath), { recursive: true });

@@ -2,6 +2,8 @@
 // Runs safely inside a ShadowRoot while inheriting T3 Code's :root CSS tokens.
 import { createMotionThemes } from './motion_themes.mjs';
 import { buildUsageUiCode } from './usage_history.mjs';
+import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
+import { DEFAULT_CONFIG } from './paths.mjs';
 
 const FX_ICON_SVG = {
   prism: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.2 8H4.6"/><path d="M7.6 4.4L10.6 8L7.6 11.6L4.6 8Z"/><path d="M11.6 4.8H14.8M11.9 8H14.8M11.6 11.2H14.8"/></svg>',
@@ -105,7 +107,7 @@ export const SIDEBAR_CSS = `
     min-height: 0;
     color: var(--foreground, #18181b);
     background: var(--background, #ffffff);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    font-family: var(--agy-font-family, "Noto Sans SC", "Source Han Sans CN", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif);
   }
   * { box-sizing: border-box; }
   .sidebar-root {
@@ -115,10 +117,12 @@ export const SIDEBAR_CSS = `
     scrollbar-width: thin;
     background: var(--background, #ffffff);
     color: var(--foreground, #18181b);
+    font-family: var(--agy-font-family, "Noto Sans SC", "Source Han Sans CN", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif);
     font-size: 13.5px;
     line-height: 1.32;
     user-select: none;
     -webkit-font-smoothing: antialiased;
+    --agy-theme-accent: #3b82f6;
     --agy-row-gap: 4px;
     --agy-section-gap: 6px;
     --agy-pad-y: 8px;
@@ -367,9 +371,19 @@ export const SIDEBAR_CSS = `
 
   /* Settings tab */
   .settings { display: flex; flex-direction: column; gap: 0; width: 100%; }
-  .settings-scope { margin-top: 8px; padding: 10px 0 4px; border-top: 1px solid var(--border, rgba(142,142,147,.22)); font-size: 12px; font-weight: 600; color: var(--muted-foreground, #71717a); }
+  .settings-scope { display: flex; align-items: center; gap: 7px; margin-top: 12px; padding: 8px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--foreground, #18181b); letter-spacing: .01em; }
+  .settings-scope::before { content: ''; width: 3px; height: 13px; border-radius: 2px; background: var(--agy-theme-accent, #3b82f6); flex: none; }
   .setting-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.24)) 55%, transparent); }
   .settings > .setting-card:first-child, .settings-scope + .setting-card { border-top: 0; }
+  .setting-pair-head { justify-content: flex-start !important; gap: 14px; flex-wrap: nowrap; }
+  .setting-pair-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .setting-pair-item .setting-check { flex: 0 1 auto; }
+  .setting-sub-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted-foreground, #71717a); cursor: pointer; }
+  .setting-sub-check input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; margin: 0; flex-shrink: 0; width: 22px; height: 12px; border-radius: 99px; background: color-mix(in srgb, var(--foreground, #18181b) 13%, transparent); border: 1px solid color-mix(in srgb, var(--foreground, #18181b) 16%, transparent); cursor: pointer; }
+  .setting-sub-check input[type="checkbox"]::after { content: ""; position: absolute; top: 1px; left: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground, #71717a); transition: transform .18s cubic-bezier(.22,1,.36,1); }
+  .setting-sub-check input[type="checkbox"]:checked { background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 24%, transparent); border-color: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 65%, transparent); }
+  .setting-sub-check input[type="checkbox"]:checked::after { transform: translateX(10px); background: var(--agy-theme-accent, #3b82f6); }
+  .setting-sub-check input[type="checkbox"]:checked + span { color: var(--foreground, #18181b); }
   .setting-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 22px; }
   .setting-head > label, .setting-label { font-size: 13px; color: var(--foreground, #18181b); min-width: 0; }
   .setting-check { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; cursor: pointer; }
@@ -384,8 +398,8 @@ export const SIDEBAR_CSS = `
     content: ""; position: absolute; top: 1.5px; left: 1.5px; width: 10px; height: 10px; border-radius: 50%;
     background: var(--muted-foreground, #71717a); transition: transform .18s cubic-bezier(.22,1,.36,1), background .18s ease;
   }
-  .setting-check input[type="checkbox"]:checked { background: rgba(78,168,78,.24); border-color: rgba(78,168,78,.65); }
-  .setting-check input[type="checkbox"]:checked::after { transform: translateX(13px); background: #4ea84e; }
+  .setting-check input[type="checkbox"]:checked { background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 24%, transparent); border-color: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 65%, transparent); }
+  .setting-check input[type="checkbox"]:checked::after { transform: translateX(13px); background: var(--agy-theme-accent, #3b82f6); }
   .setting-help-dot {
     flex-shrink: 0; width: 15px; height: 15px; border-radius: 50%;
     border: 1px solid var(--border, rgba(142,142,147,.4));
@@ -408,7 +422,7 @@ export const SIDEBAR_CSS = `
     background: var(--card, transparent); color: var(--muted-foreground, #71717a); font: inherit; font-size: 11px; cursor: pointer;
   }
   .pv-swatch:hover { background: var(--secondary, rgba(128,128,128,.12)); color: var(--foreground, #18181b); }
-  .pv-swatch[data-active="true"] { border-color: #2b7fff; color: var(--foreground, #18181b); background: color-mix(in srgb, #2b7fff 14%, var(--card, transparent)); font-weight: 500; }
+  .pv-swatch[data-active="true"] { border-color: var(--agy-theme-accent, #3b82f6); color: var(--foreground, #18181b); background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 14%, var(--card, transparent)); font-weight: 500; }
   .pv-ico-layout { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 12px; }
   .pv-ico-layout i { display: block; width: 5px; border: 1.2px solid currentColor; border-radius: 1.5px; }
   .pv-il-tall { height: 12px; } .pv-il-short { height: 7.5px; }
@@ -534,6 +548,66 @@ export const SIDEBAR_CSS = `
   .health-banner { padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, #e0a030 50%, transparent); background: color-mix(in srgb, #e0a030 10%, transparent); font-size: 12px; }
   .health-banner[hidden] { display: none; }
   .health-banner-hdr { font-weight: 600; color: var(--foreground, #18181b); margin-bottom: 3px; }
+  [data-desktop-pet-wrap][hidden] { display: none; }
+  .pv-font-ctrl { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; min-width: 0; max-width: 64%; }
+  .pv-font-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; max-width: 100%; height: 26px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--border, rgba(142,142,147,.28)); background: var(--card, transparent); color: var(--foreground, #18181b); font: inherit; font-size: 12px; cursor: pointer; }
+  .pv-font-trigger[aria-expanded="true"] { border-color: var(--agy-theme-accent, #3b82f6); }
+  .pv-font-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pv-font-chevron { font-size: 10px; color: var(--muted-foreground, #71717a); flex: none; transition: transform .15s ease; }
+  .pv-font-trigger[aria-expanded="true"] .pv-font-chevron { transform: rotate(180deg); }
+  .pv-font-pop { margin-top: 6px; padding: 8px; border-radius: 7px; border: 1px solid var(--border, rgba(142,142,147,.28)); background: color-mix(in srgb, var(--foreground, #18181b) 3%, transparent); display: flex; flex-direction: column; gap: 8px; }
+  .pv-font-pop[hidden] { display: none; }
+  .pv-font-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pv-font-group { display: flex; flex-direction: column; gap: 4px; }
+  .pv-font-sub-label { font-size: 11px; color: var(--muted-foreground, #71717a); }
+  .pv-font-input { width: 100%; padding: 4px 7px; font: inherit; font-size: 12px; color: var(--foreground, #18181b); background: var(--card, transparent); border: 1px solid var(--border, rgba(142,142,147,.32)); border-radius: 5px; user-select: text; }
+  .pv-font-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pv-font-preset { min-height: 22px; padding: 2px 7px; font-size: 11px; }
+  .pv-font-apply { width: 24px; min-width: 24px; min-height: 24px; padding: 0; color: #4ea84e; }
+  .pv-bubble-strip { display: inline-flex; align-items: stretch; flex: none; height: 18px; border-radius: 5px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.38)) 85%, transparent); }
+  .pv-bubble-seg { width: 17px; height: 100%; padding: 0; border: 0; cursor: pointer; position: relative; }
+  .pv-bubble-seg[data-active="true"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--pv-seg-hex, #000) 48%, #000); }
+  .pv-bubble-preview { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.25)) 75%, transparent); background: color-mix(in srgb, var(--foreground, #18181b) 2.5%, transparent); }
+  .pv-bubble-msg { align-self: flex-end; max-width: 88%; padding: 5px 10px; border-radius: 12px; font-size: 11.5px; line-height: 1.4; background: color-mix(in srgb, var(--foreground, #18181b) 7%, transparent); border: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.28)) 80%, transparent); transition: background-color .18s ease, border-color .18s ease; }
+  .pv-bubble-preview[data-colored="true"] .pv-bubble-msg { background: color-mix(in srgb, var(--pv-bubble-accent) 14%, transparent); border-color: color-mix(in srgb, var(--pv-bubble-accent) 36%, transparent); }
+  .pv-bubble-reply { font-size: 11.5px; line-height: 1.45; color: var(--muted-foreground, #71717a); padding-left: 2px; border-left: 2px solid transparent; transition: border-color .18s ease, padding-left .18s ease; }
+  .pv-bubble-preview[data-colored="true"] .pv-bubble-reply { padding-left: 8px; border-left-color: color-mix(in srgb, var(--pv-bubble-accent) 58%, transparent); }
+  .pv-launch-card { display: flex; flex-direction: column; gap: 9px; }
+  .pv-launch-card[hidden] { display: none; }
+  .pv-launch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .pv-launch-col { display: flex; flex-direction: column; gap: 5px; }
+  .pv-launch-actions { display: inline-flex; gap: 6px; }
+  .pv-launch-btn { position: relative; display: inline-flex; align-items: center; padding: 3px 9px; font: inherit; font-size: 12px; color: var(--foreground, #18181b); background: var(--card, transparent); border: 1px solid var(--border, rgba(142,142,147,.32)); border-radius: 5px; cursor: pointer; }
+  .pv-launch-btn[hidden] { display: none; }
+  .pv-launch-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .pv-launch-row select, .pv-launch-text { font: inherit; font-size: 12px; color: var(--foreground, #18181b); background: var(--card, transparent); border: 1px solid var(--border, rgba(142,142,147,.32)); border-radius: 5px; padding: 3px 7px; }
+  .pv-launch-text { width: 100%; min-height: 46px; line-height: 1.45; padding: 6px 8px; resize: vertical; user-select: text; }
+  .pv-launch-note { font-size: 11.5px; line-height: 1.45; color: var(--muted-foreground, #71717a); }
+  .pv-launch-note[hidden] { display: none; }
+  .pv-launch-note[data-error="true"] { color: #ef4444; }
+  .pv-launch-row > .pv-launch-note { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv-launch-mods { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .pv-launch-sliders { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) max-content; align-items: center; gap: 8px 6px; }
+  .pv-launch-srow { display: contents; }
+  .pv-launch-srow[hidden] { display: none; }
+  .pv-launch-srow > .setting-label { white-space: nowrap; padding-right: 4px; }
+  .pv-launch-srow input { width: 100%; min-width: 0; margin: 0; accent-color: var(--agy-theme-accent, #3b82f6); }
+  .pv-launch-end { font-size: 11px; color: var(--muted-foreground, #71717a); white-space: nowrap; }
+  .pv-launch-lo { text-align: right; }
+  .pv-launch-mods .setting-check { flex: 0 0 auto; }
+  .generation-avg-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: var(--agy-row-gap); font-size: 13px; color: var(--muted-foreground, #71717a); }
+  .generation-avg-row[hidden] { display: none; }
+  .generation-avg-row > span:last-child { color: color-mix(in srgb, var(--foreground, #18181b) 88%, transparent); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .conv-usage-block { margin-top: 8px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142,142,147,.22)) 65%, transparent); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .conv-usage-block[hidden] { display: none; }
+  .conv-usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .conv-usage-label { color: var(--muted-foreground, #71717a); }
+  .conv-usage-total { font-weight: 500; color: color-mix(in srgb, var(--foreground, #18181b) 88%, transparent); }
+  .conv-usage-bar { display: flex; gap: 1px; height: 4px; border-radius: 99px; overflow: hidden; background: rgba(142,142,147,.18); }
+  .cu-seg { height: 100%; }
+  .cu-read { background: #388bfd; }
+  .cu-uncached { background: #d4940a; }
+  .cu-out { background: #e86a24; }
 `;
 
 export const SIDEBAR_HTML = `
@@ -602,6 +676,18 @@ export const SIDEBAR_HTML = `
                 <div class="generation-row" data-generation-row="timing"><span>TTFT</span><span data-generation="timing">—</span></div>
                 <div class="generation-row" data-generation-row="speed"><span data-generation="speed">—</span></div>
               </div>
+              <div class="generation-avg-row" data-generation-row="avg" hidden><span data-i18n="avgSpeedLabel">Avg</span><span data-generation="avg">—</span></div>
+            </div>
+            <div class="conv-usage-block" data-conv-usage-block hidden>
+              <div class="conv-usage-head">
+                <span class="conv-usage-label"><span data-i18n="convUsageLabel">This chat</span> <span class="conv-usage-reqs" data-conv-usage="reqs"></span></span>
+                <span class="conv-usage-total" data-conv-usage="total">—</span>
+              </div>
+              <div class="conv-usage-bar" aria-hidden="true">
+                <span class="cu-seg cu-read" data-conv-seg="cacheRead"></span>
+                <span class="cu-seg cu-uncached" data-conv-seg="uncached"></span>
+                <span class="cu-seg cu-out" data-conv-seg="output"></span>
+              </div>
             </div>
             <div class="generation-block" data-turn-metrics-block hidden>
               <div class="turn-bar-list">
@@ -626,18 +712,71 @@ export const SIDEBAR_HTML = `
         ${renderPickCard('language', [['en', 'langEn', 'EN'], ['zh-CN', 'langZhCn', '简'], ['zh-TW', 'langZhTw', '繁']], { helpId: 'language-scope', tip: 'languageScopeNote' })}
 
         <div class="settings-scope" data-i18n="appearanceSection"></div>
+        <div class="setting-card" data-setting-card="themeColor">
+          <div class="setting-head">
+            <span class="setting-label" data-i18n="themeColor"></span>
+            <div class="pv-bubble-strip" role="radiogroup">
+              ${BUBBLE_COLOR_PRESETS.map(p => `<button type="button" class="pv-bubble-seg" data-pick-setting="themeColor" data-pick-value="${p.id}" style="background:${p.hex};--pv-seg-hex:${p.hex}" data-active="${DEFAULT_CONFIG.themeColor === p.id}" title="${p.label}" aria-label="${p.label}"></button>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="setting-card" data-setting-card="fontFamily">
+          <div class="setting-head">
+            <span class="setting-label" data-i18n="fontFamily"></span>
+            <div class="pv-font-ctrl">
+              <button type="button" id="setting-font-family" class="pv-font-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="pv-font-pop">
+                <span id="setting-font-label" class="pv-font-trigger-text" data-i18n="fontSourceHan"></span>
+                <span class="pv-font-chevron" aria-hidden="true">▾</span>
+              </button>
+            </div>
+          </div>
+          <div class="pv-font-pop" id="pv-font-pop" hidden>
+            <div class="pv-font-group">
+              <div class="pv-font-pop-head">
+                <label class="pv-font-sub-label" for="setting-custom-latin-font" data-i18n="customLatinFont"></label>
+                <button type="button" id="setting-custom-font-apply" class="pv-swatch pv-font-apply" aria-label="Apply">${PV_SVG.check}</button>
+              </div>
+              <input id="setting-custom-latin-font" data-input-setting="customLatinFont" class="pv-font-input" type="text" maxlength="120" spellcheck="false" autocomplete="off" />
+              <div class="pv-font-presets">
+                ${['Google Sans', 'Inter', 'Segoe UI', 'Roboto', 'JetBrains Mono'].map(font => `<button type="button" class="pv-swatch pv-font-preset" data-custom-font-role="latin" data-custom-font-preset="${font}" style="font-family:&quot;${font}&quot;, sans-serif">${font}</button>`).join('')}
+              </div>
+            </div>
+            <div class="pv-font-group">
+              <label class="pv-font-sub-label" for="setting-custom-cjk-font" data-i18n="customCjkFont"></label>
+              <input id="setting-custom-cjk-font" data-input-setting="customCjkFont" class="pv-font-input" type="text" maxlength="120" spellcheck="false" autocomplete="off" />
+              <div class="pv-font-presets">
+                ${['Noto Sans SC', 'Source Han Sans CN', 'PingFang SC', 'Microsoft YaHei'].map(font => `<button type="button" class="pv-swatch pv-font-preset" data-custom-font-role="cjk" data-custom-font-preset="${font}" style="font-family:&quot;${font}&quot;, sans-serif">${font}</button>`).join('')}
+              </div>
+            </div>
+            <div class="pv-font-group">
+              <span class="pv-font-sub-label" data-i18n="fontPresets"></span>
+              <div class="pv-font-presets">
+                <button type="button" class="pv-swatch pv-font-preset" data-font-family-preset="sourceHan" data-i18n="fontSourceHan"></button>
+                <button type="button" class="pv-swatch pv-font-preset" data-font-family-preset="googleSans">Google Sans</button>
+                <button type="button" class="pv-swatch pv-font-preset" data-font-family-preset="system" data-i18n="fontSystem"></button>
+              </div>
+            </div>
+          </div>
+        </div>
         ${renderPickCard('panelLayout', [['natural', 'naturalLayout', '<span class="pv-ico-layout"><i class="pv-il-tall"></i><i class="pv-il-short"></i></span>'], ['matched', 'matchedLayout', '<span class="pv-ico-layout"><i class="pv-il-tall"></i><i class="pv-il-tall"></i></span>']])}
         ${renderPickCard('density', [['compact', 'compact', '<span class="pv-ico-density pv-id-compact"><i></i><i></i><i></i></span>'], ['standard', 'standard', '<span class="pv-ico-density pv-id-standard"><i></i><i></i><i></i></span>'], ['spacious', 'spacious', '<span class="pv-ico-density pv-id-spacious"><i></i><i></i><i></i></span>']])}
         ${renderPickCard('labelCase', [['lowercase', 'lowercase', 'aa'], ['titlecase', 'titlecase', 'Aa']])}
-        ${renderPickCard('quotaIndicator', [['ring', 'ring', PV_SVG.ring], ['bar', 'bar', '<span class="pv-ico-bar"><i></i></span>']])}
-        ${renderPickCard('cacheIndicator', [['icon', 'cacheIndicatorIcon', PV_SVG.check], ['ring', 'ring', PV_SVG.ring], ['bar', 'bar', '<span class="pv-ico-bar"><i></i></span>']])}
-        ${renderPickCard('resetFormat', [['compact', 'compactTime', '4h 55m'], ['localized', 'localizedTime', '<span data-stats-i18n="localizedTimeSample">4 hr 55 min</span>']])}
+        ${renderPickCard('panelShadow', [['none', 'shadowNone', '<span data-i18n="shadowNone"></span>'], ['subtle', 'shadowSubtle', '<span data-i18n="shadowSubtle"></span>'], ['rich', 'shadowRich', '<span data-i18n="shadowRich"></span>']])}
+        ${renderPickCard('panelAnimation', [['none', 'animNone', '<span data-i18n="animNone"></span>'], ['slow', 'animSlow', '<span data-i18n="animSlow"></span>'], ['fast', 'animFast', '<span data-i18n="animFast"></span>']])}
 
-        <div class="settings-scope" data-i18n="featuresSection"></div>
-        ${renderCheckCard({ id: 'opt-right-sidebar', key: 'showRightSidebar', checked: true })}
-        ${renderCheckCard({ id: 'opt-side-chat', key: 'showSideChatCapsules', checked: true })}
-        ${renderCheckCard({ id: 'opt-weekly-compact', key: 'showWeeklyInCompact', checked: false, tip: 'showWeeklyInCompactTip' })}
-        ${renderCheckCard({ id: 'opt-cache-footer', key: 'showCacheInFooter', checked: true })}
+        <div class="settings-scope" data-i18n="sessionCapsuleSection"></div>
+        ${renderPickCard('cacheIndicator', [['icon', 'cacheIndicatorIcon', PV_SVG.check], ['ring', 'ring', PV_SVG.ring], ['bar', 'bar', '<span class="pv-ico-bar"><i></i></span>']])}
+        <div class="setting-card" data-setting-card="showCacheInFooter" data-checked="true">
+          <div class="setting-head setting-pair-head">
+            <div class="setting-pair-item">
+              <label class="setting-check"><input id="opt-cache-footer" name="showCacheInFooter" type="checkbox" checked /><span data-i18n="showCacheInFooter"></span></label>
+            </div>
+            <div class="setting-pair-item" data-setting-card="cacheHitDecimal" data-checked="false">
+              <label class="setting-sub-check"><input id="opt-cache-decimal" name="cacheHitDecimal" type="checkbox" /><span data-i18n="cacheHitDecimal"></span></label>
+            </div>
+          </div>
+          <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showCacheInFooter}</div>
+        </div>
         <div class="setting-card setting-option-card" data-setting-card="showContextBreakdown" data-layout-key="contextLayout" data-layout="columns" data-checked="true">
           <div class="setting-head">
             <label class="setting-check"><input id="opt-ctx-breakdown" name="showContextBreakdown" type="checkbox" checked /><span data-i18n="showContextBreakdown"></span></label>
@@ -653,9 +792,22 @@ export const SIDEBAR_HTML = `
             </div>
           </div>
         </div>
-        ${renderCheckCard({ id: 'opt-highlight-model', key: 'highlightActiveModel', checked: false })}
-        ${renderCheckCard({ id: 'opt-hide-quota', key: 'hideUnavailableQuota', checked: true })}
-        ${renderCheckCard({ id: 'opt-req-metrics', key: 'showRequestMetrics', checked: true, tip: 'requestSectionTip' })}
+        ${renderCheckCard({ id: 'opt-compaction-count', key: 'showCompactionCount', checked: false })}
+        ${renderCheckCard({ id: 'opt-speed', key: 'showSpeed', checked: true })}
+        ${renderCheckCard({ id: 'opt-speed-fx', key: 'speedEffects', checked: true })}
+        <div class="setting-card metric-setting" data-setting-card="showRequestMetrics" data-checked="true">
+          <div class="setting-head setting-pair-head">
+            <div class="setting-pair-item">
+              <label class="setting-check"><input id="opt-req-metrics" name="showRequestMetrics" type="checkbox" checked /><span data-i18n="showRequestMetrics"></span></label>
+            </div>
+            <div class="setting-pair-item" data-setting-card="showAvgTps" data-checked="false">
+              <label class="setting-sub-check"><input id="opt-avg-tps" name="showAvgTps" type="checkbox" /><span data-i18n="showAvgTps"></span></label>
+            </div>
+            <span class="setting-help-dot" aria-hidden="true">?</span>
+          </div>
+          <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showRequestMetrics}</div>
+          <div class="metric-help" id="help-request-metrics" role="tooltip" data-i18n="requestSectionTip"></div>
+        </div>
         <div class="setting-card setting-option-card" data-setting-card="showTurnMetrics" data-layout-key="turnLayout" data-layout="columns" data-checked="false">
           <div class="setting-head">
             <label class="setting-check"><input id="opt-turn-metrics" name="showTurnMetrics" type="checkbox" /><span data-i18n="showTurnMetrics"></span></label>
@@ -665,26 +817,7 @@ export const SIDEBAR_HTML = `
             </div>
           </div>
         </div>
-        <div class="setting-card setting-threshold-card" data-setting-card="showCacheWarnings" data-checked="true">
-          <div class="setting-head">
-            <label class="setting-check"><input id="opt-cache-warn" name="showCacheWarnings" type="checkbox" checked /><span data-i18n="showCacheWarnings"></span></label>
-            <div class="setting-thresholds">
-              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-warn-min" name="cacheWarnMin" type="number" min="1" max="998" value="3" /><span class="setting-num-unit">m</span></label>
-              <label class="setting-num"><span class="setting-num-dot setting-num-cold"></span><input id="opt-cold-min" name="cacheColdMin" type="number" min="2" max="999" value="4" /><span class="setting-num-unit">m</span></label>
-            </div>
-          </div>
-          <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showCacheWarnings}</div>
-        </div>
-        ${renderCheckCard({ id: 'opt-ctx-warn', key: 'showContextWarnings', checked: true })}
-        ${renderCheckCard({ id: 'opt-req-errors', key: 'showRequestErrors', checked: true })}
-        <div class="setting-card setting-threshold-card" data-setting-card="showQueueWarnings" data-checked="true">
-          <div class="setting-head">
-            <label class="setting-check"><input id="opt-queue-warn" name="showQueueWarnings" type="checkbox" checked /><span data-i18n="showQueueWarnings"></span></label>
-            <div class="setting-thresholds">
-              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-queue-sec" name="queueWarnSec" type="number" min="1" max="999" value="30" /><span class="setting-num-unit">s</span></label>
-            </div>
-          </div>
-        </div>
+        ${renderCheckCard({ id: 'opt-conv-usage', key: 'showConversationUsage', checked: false })}
         <div class="setting-card setting-threshold-card metric-setting" data-setting-card="autoCompactEnabled" data-checked="true">
           <div class="setting-head">
             <label class="setting-check"><input id="opt-auto-compact" name="autoCompactEnabled" type="checkbox" checked aria-describedby="help-auto-compact" /><span data-i18n="autoCompactEnabled"></span></label>
@@ -697,13 +830,131 @@ export const SIDEBAR_HTML = `
           <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.autoCompactEnabled}</div>
           <div class="metric-help" id="help-auto-compact" role="tooltip" data-i18n="autoCompactTip"></div>
         </div>
-        ${renderCheckCard({ id: 'opt-speed', key: 'showSpeed', checked: true })}
-        ${renderCheckCard({ id: 'opt-speed-fx', key: 'speedEffects', checked: true })}
+
+        <div class="settings-scope" data-i18n="quotaCapsuleSection"></div>
+        ${renderPickCard('quotaIndicator', [['ring', 'ring', PV_SVG.ring], ['bar', 'bar', '<span class="pv-ico-bar"><i></i></span>']])}
+        ${renderPickCard('resetFormat', [['compact', 'compactTime', '4h 55m'], ['localized', 'localizedTime', '<span data-stats-i18n="localizedTimeSample">4 hr 55 min</span>']])}
+        ${renderCheckCard({ id: 'opt-hide-quota', key: 'hideUnavailableQuota', checked: true })}
+        ${renderCheckCard({ id: 'opt-highlight-model', key: 'highlightActiveModel', checked: false })}
+        ${renderCheckCard({ id: 'opt-weekly-compact', key: 'showWeeklyInCompact', checked: false, tip: 'showWeeklyInCompactTip' })}
+
+        <div class="settings-scope" data-i18n="alertCapsuleSection"></div>
+        <div class="setting-card setting-threshold-card" data-setting-card="showCacheWarnings" data-checked="true">
+          <div class="setting-head">
+            <label class="setting-check"><input id="opt-cache-warn" name="showCacheWarnings" type="checkbox" checked /><span data-i18n="showCacheWarnings"></span></label>
+            <div class="setting-thresholds">
+              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-warn-min" name="cacheWarnMin" type="number" min="1" max="998" value="3" /><span class="setting-num-unit">m</span></label>
+              <label class="setting-num"><span class="setting-num-dot setting-num-cold"></span><input id="opt-cold-min" name="cacheColdMin" type="number" min="2" max="999" value="4" /><span class="setting-num-unit">m</span></label>
+            </div>
+          </div>
+          <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showCacheWarnings}</div>
+        </div>
+        <div class="setting-card setting-threshold-card" data-setting-card="showContextWarnings" data-checked="true">
+          <div class="setting-head">
+            <label class="setting-check"><input id="opt-ctx-warn" name="showContextWarnings" type="checkbox" checked /><span data-i18n="showContextWarnings"></span></label>
+            <div class="setting-thresholds">
+              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-ctx-warn-pct" name="contextWarnPct" type="number" min="1" max="98" value="75" /><span class="setting-num-unit">%</span></label>
+              <label class="setting-num"><span class="setting-num-dot setting-num-cold"></span><input id="opt-ctx-crit-pct" name="contextCriticalPct" type="number" min="2" max="99" value="90" /><span class="setting-num-unit">%</span></label>
+            </div>
+          </div>
+          <div class="setting-preview" aria-hidden="true">${PV_CARD_PREVIEW.showContextWarnings}</div>
+        </div>
+        ${renderCheckCard({ id: 'opt-req-errors', key: 'showRequestErrors', checked: true })}
+        <div class="setting-card setting-threshold-card" data-setting-card="showQueueWarnings" data-checked="true">
+          <div class="setting-head">
+            <label class="setting-check"><input id="opt-queue-warn" name="showQueueWarnings" type="checkbox" checked /><span data-i18n="showQueueWarnings"></span></label>
+            <div class="setting-thresholds">
+              <label class="setting-num"><span class="setting-num-dot setting-num-warn"></span><input id="opt-queue-sec" name="queueWarnSec" type="number" min="1" max="999" value="30" /><span class="setting-num-unit">s</span></label>
+            </div>
+          </div>
+        </div>
 
         <div class="settings-scope" data-i18n="usageSection"></div>
         ${renderPickCard('usageScope', [['t3', 'scopeT3', 'T3 Code'], ['all', 'scopeAll', 'T3 + Antigravity']])}
         ${renderCheckCard({ id: 'opt-usage-act', key: 'showUsageActivity', checked: true })}
         ${renderCheckCard({ id: 'opt-usage-models', key: 'showModelUsage', checked: true })}
+
+        <div class="settings-scope" data-i18n="chatWindowSection"></div>
+        ${renderCheckCard({ id: 'opt-right-sidebar', key: 'showRightSidebar', checked: true })}
+        ${renderCheckCard({ id: 'opt-side-chat', key: 'showSideChatCapsules', checked: true })}
+        ${renderCheckCard({ id: 'opt-timeline', key: 'showTimeline', checked: true, tip: 'showTimelineTip' })}
+        <div class="setting-card metric-setting" data-setting-card="customBubbleColorEnabled" data-checked="false">
+          <div class="setting-head">
+            <label class="setting-check"><input id="opt-bubble-color" name="customBubbleColorEnabled" type="checkbox" /><span data-i18n="customBubbleColor"></span></label>
+            <span class="setting-help-dot" aria-hidden="true">?</span>
+          </div>
+          <div class="metric-help" id="help-bubble-color" role="tooltip" data-i18n="customBubbleColorHint"></div>
+          <div class="pv-bubble-preview" id="pv-bubble-preview" data-colored="false" aria-hidden="true">
+            <div class="pv-bubble-msg" data-i18n="bubblePreviewUser"></div>
+            <div class="pv-bubble-reply" data-i18n="bubblePreviewAgent"></div>
+          </div>
+        </div>
+
+        <div class="settings-scope" data-i18n="launchSection"></div>
+        ${renderCheckCard({ id: 'opt-launch-panel', key: 'launchPanel', checked: false, tip: 'launchPanelTip' })}
+        <div class="setting-card pv-launch-card" id="setting-launch-options" hidden>
+          <div class="pv-launch-row" data-setting-card="launchWallpaper">
+            <span class="setting-label" data-i18n="launchWallpaper"></span>
+            <span class="pv-launch-note" id="setting-launch-wallpaper-note" role="status" hidden></span>
+            <span class="pv-launch-actions">
+              <label class="pv-launch-btn"><input id="setting-launch-wallpaper-file" type="file" accept="image/*" /><span data-i18n="launchWallpaperPick"></span></label>
+              <button type="button" class="pv-launch-btn" id="setting-launch-wallpaper-remove" hidden><span data-i18n="launchWallpaperRemove"></span></button>
+            </span>
+          </div>
+          <label class="pv-launch-row" data-setting-card="launchLayout"><span class="setting-label" data-i18n="launchLayout"></span>
+            <select name="launchLayout"><option value="side" data-i18n="launchLayoutSide"></option><option value="overlay" data-i18n="launchLayoutOverlay"></option></select>
+          </label>
+          <div class="pv-launch-sliders">
+            <label class="pv-launch-srow" data-setting-card="launchPanelWidth"><span class="setting-label" data-i18n="launchPanelWidth"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchWidthNarrow"></span><input name="launchPanelWidth" type="range" min="560" max="960" step="20" /><span class="pv-launch-end" data-i18n="launchWidthWide"></span>
+            </label>
+            <label class="pv-launch-srow" data-setting-card="launchPanelHeight"><span class="setting-label" data-i18n="launchPanelHeight"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchHeightAuto"></span><input name="launchPanelHeight" type="range" min="0" max="640" step="20" /><span class="pv-launch-end" data-i18n="launchHeightTall"></span>
+            </label>
+            <label class="pv-launch-srow" data-setting-card="launchImageWidth"><span class="setting-label" data-i18n="launchImageWidth"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchImageSmall"></span><input name="launchImageWidth" type="range" min="28" max="52" step="1" /><span class="pv-launch-end" data-i18n="launchImageLarge"></span>
+            </label>
+            <label class="pv-launch-srow" data-setting-card="launchImageFade"><span class="setting-label" data-i18n="launchImageFade"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchFadeNone"></span><input name="launchImageFade" type="range" min="0" max="100" step="2" /><span class="pv-launch-end" data-i18n="launchFadeFull"></span>
+            </label>
+            <label class="pv-launch-srow" data-setting-card="launchFocusY"><span class="setting-label" data-i18n="launchFocusY"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchFocusTop"></span><input name="launchFocusY" type="range" min="0" max="100" step="1" /><span class="pv-launch-end" data-i18n="launchFocusBottom"></span>
+            </label>
+          </div>
+          <label class="pv-launch-col" data-setting-card="launchGreeting"><span class="setting-label" data-i18n="launchGreeting"></span>
+            <textarea class="pv-launch-text" name="launchGreeting" rows="2" maxlength="200" spellcheck="false" autocomplete="off"></textarea>
+          </label>
+          <div class="pv-launch-mods">
+            <label class="setting-check"><input name="launchShowQuota" type="checkbox" checked /><span data-i18n="launchShowQuota"></span></label>
+            <label class="setting-check"><input name="launchShowUsage" type="checkbox" checked /><span data-i18n="launchShowUsage"></span></label>
+            <label class="setting-check"><input name="launchShowHeatmap" type="checkbox" checked /><span data-i18n="launchShowHeatmap"></span></label>
+            <label class="setting-check"><input name="launchShowModels" type="checkbox" checked /><span data-i18n="launchShowModels"></span></label>
+          </div>
+        </div>
+
+        <div class="settings-scope" data-i18n="inputPetSection"></div>
+        <div data-desktop-pet-wrap>
+          ${renderCheckCard({ id: 'opt-desktop-pet', key: 'showDesktopPet', checked: false, tip: 'desktopPetTip' })}
+        </div>
+        ${renderCheckCard({ id: 'opt-input-pet', key: 'inputPet', checked: false, tip: 'inputPetTip' })}
+        <div class="setting-card pv-launch-card" id="setting-pet-options" hidden>
+          <label class="pv-launch-row" data-setting-card="inputPetKind"><span class="setting-label" data-i18n="inputPetKind"></span>
+            <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
+          </label>
+          <div class="pv-launch-sliders">
+            <label class="pv-launch-srow" data-setting-card="inputPetSize"><span class="setting-label" data-i18n="inputPetSize"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchImageSmall"></span><input name="inputPetSize" type="range" min="40" max="112" step="4" /><span class="pv-launch-end" data-i18n="launchImageLarge"></span>
+            </label>
+          </div>
+          <div class="pv-launch-card" id="setting-pet-custom" hidden>
+            <div class="pv-launch-row" data-pet-state="idle"><span class="setting-label" data-i18n="petState_idle"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="idle" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="idle" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
+            <div class="pv-launch-row" data-pet-state="running"><span class="setting-label" data-i18n="petState_running"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="running" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="running" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
+            <div class="pv-launch-row" data-pet-state="done"><span class="setting-label" data-i18n="petState_done"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="done" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="done" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
+            <div class="pv-launch-row" data-pet-state="failed"><span class="setting-label" data-i18n="petState_failed"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="failed" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="failed" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
+            <div class="pv-launch-row" data-pet-state="sleeping"><span class="setting-label" data-i18n="petState_sleeping"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="sleeping" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="sleeping" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
+            <div class="pv-launch-note" data-i18n="inputPetCustomHint"></div>
+          </div>
+        </div>
       </section>
 
       <section class="fx-section sidebar-view" id="sidebar-fx" role="tabpanel" aria-labelledby="sidebar-tab-fx" hidden>
@@ -715,6 +966,7 @@ export const SIDEBAR_HTML = `
         </div>
         <div class="fx-sub-card">
           <label class="fx-check-row" title="Restore native T3 Code model capsule"><span data-i18n="nativeModelCapsule"></span><input id="opt-native-model-capsule" name="modelEffortPicker" type="checkbox" /></label>
+          <label class="fx-check-row"><span data-i18n="hoverModelMenu"></span><input id="opt-hover-model-menu" name="hoverModelMenu" type="checkbox" /></label>
           <label class="fx-check-row"><span data-i18n="hideModelTags"></span><input id="opt-hide-model-tags" name="hideModelTags" type="checkbox" /></label>
           <label class="fx-check-row"><span data-i18n="hideDefaultEffort"></span><input id="opt-hide-default-effort" name="hideDefaultEffort" type="checkbox" /></label>
           <label class="fx-check-row"><span data-i18n="showModelDots"></span><input id="opt-model-dots" name="showModelDots" type="checkbox" checked /></label>
@@ -811,7 +1063,39 @@ export function buildSidebarRuntimeCode() {
         sidebarStats: 'Stats', sidebarSettings: 'Settings', sidebarFx: 'Models', sidebarNavigation: 'Sidebar pages',
         settingsLanguage: 'Settings language', language: 'Display language', languageScopeNote: 'Only changes agy-capsule panels; T3 Code UI stays untouched.',
         langEn: 'English', langZhCn: 'Simplified Chinese', langZhTw: 'Traditional Chinese',
-        appearanceSection: 'Appearance', featuresSection: 'Features', usageSection: 'Usage history',
+        appearanceSection: 'Appearance', sessionCapsuleSection: 'Session capsule', quotaCapsuleSection: 'Quota capsule',
+        alertCapsuleSection: 'Alert capsule', chatWindowSection: 'Chat window', launchSection: 'Launch panel',
+        inputPetSection: 'Pet [Experimental]', featuresSection: 'Features', usageSection: 'Usage history',
+        themeColor: 'Theme color', fontFamily: 'Font', fontPresets: 'Presets',
+        fontSourceHan: 'Noto Sans SC / Source Han', fontGoogleSans: 'Google Sans', fontSystem: 'System', fontCustom: 'Custom',
+        customLatinFont: 'Latin / Numbers', customCjkFont: 'Chinese (CJK)',
+        customLatinFontPlaceholder: 'Optional, e.g. Inter, Google Sans', customCjkFontPlaceholder: 'Default: Noto Sans SC / Source Han',
+        panelShadow: 'Panel shadow', shadowNone: 'None', shadowSubtle: 'Light', shadowRich: 'Deep',
+        panelAnimation: 'Panel fade-in', animNone: 'None', animSlow: 'Slow', animFast: 'Fast',
+        hoverModelMenu: 'Open model menu on hover',
+        cacheHitDecimal: '1 decimal', showCompactionCount: 'Compaction count',
+        showAvgTps: 'Session avg', showConversationUsage: 'Session usage',
+        contextWarnPct: 'Warning (%)', contextCriticalPct: 'Overload (%)',
+        showTimeline: 'Right-edge timeline', showTimelineTip: 'Minimal navigation ticks along the right edge of conversations: hover for prompt summary and time, click to jump.',
+        customBubbleColor: 'Bubble color follows theme',
+        customBubbleColorHint: 'Applies the global theme color to user bubbles and reply accents; hover a message dot to override individually.',
+        bubblePreviewUser: 'How do I fix this build error?', bubblePreviewAgent: 'Checking the stack trace and related files…',
+        launchPanel: 'Show launch panel on empty conversations', launchPanelTip: 'A card above the input box on new/empty threads: greeting, quota, usage and activity.',
+        launchWallpaper: 'Wallpaper', launchWallpaperPick: 'Choose image…', launchWallpaperRemove: 'Remove',
+        launchWallpaperUnreadable: 'Cannot read this image', launchWallpaperFailed: 'Could not save',
+        launchLayout: 'Layout', launchLayoutSide: 'Image left', launchLayoutOverlay: 'Image as background',
+        launchPanelWidth: 'Card width', launchWidthNarrow: 'Narrow', launchWidthWide: 'Wide',
+        launchPanelHeight: 'Card height', launchHeightAuto: 'Short', launchHeightTall: 'Tall',
+        launchImageWidth: 'Image size', launchImageSmall: 'Small', launchImageLarge: 'Large',
+        launchImageFade: 'Edge fade', launchFadeNone: 'None', launchFadeFull: 'Wide',
+        launchFocusY: 'Image focus', launchFocusTop: 'Top', launchFocusBottom: 'Bottom',
+        launchGreeting: 'Greeting', launchGreetingHint: 'Leave empty for automatic greeting. Separate with | to rotate daily. Supports {period}, {weekday}, {date}.',
+        launchShowQuota: 'Quota', launchShowUsage: 'Usage', launchShowHeatmap: 'Activity', launchShowModels: 'Model share',
+        showDesktopPet: 'Windows desktop pet', desktopPetTip: 'Draggable Gemini Argon desktop pet on Windows to watch session state or launch a new chat.',
+        inputPet: 'Top-right of input box', inputPetTip: 'Pixel cat standing on the top-right corner of the composer: idle, working, done, error, and asleep after 10 minutes.',
+        inputPetKind: 'Look', inputPetKindSprite: 'Pixel cat', inputPetKindCustom: 'My pictures', inputPetSize: 'Size',
+        inputPetCustomHint: 'One picture per state; Idle is used as fallback. GIF, APNG and animated WebP play directly.',
+        petState_idle: 'Idle', petState_running: 'Working', petState_done: 'Done', petState_failed: 'Error', petState_sleeping: 'Asleep',
         panelLayout: 'Panel height', naturalLayout: 'Natural', matchedLayout: 'Matched',
         density: 'Panel spacing', compact: 'Compact', standard: 'Standard', spacious: 'Spacious',
         labelCase: 'Label casing', lowercase: 'Lowercase', titlecase: 'Title case',
@@ -853,7 +1137,39 @@ export function buildSidebarRuntimeCode() {
         sidebarStats: '统计', sidebarSettings: '设置', sidebarFx: '模型', sidebarNavigation: 'Sidebar 页面',
         settingsLanguage: '设置语言', language: '统计面板语言', languageScopeNote: '仅影响 agy-capsule 自己的界面，不会改变 T3 Code 原生界面。',
         langEn: 'English', langZhCn: '简体中文', langZhTw: '繁體中文',
-        appearanceSection: '外观', featuresSection: '功能', usageSection: '用量统计',
+        appearanceSection: '外观', sessionCapsuleSection: '会话胶囊', quotaCapsuleSection: '额度胶囊',
+        alertCapsuleSection: '提醒胶囊', chatWindowSection: '对话窗', launchSection: '启动面板',
+        inputPetSection: '桌宠【实验性】', featuresSection: '功能', usageSection: '用量统计',
+        themeColor: '主题色', fontFamily: '字体', fontPresets: '预设',
+        fontSourceHan: '思源黑体 / Noto', fontGoogleSans: 'Google Sans', fontSystem: '系统默认', fontCustom: '自定义',
+        customLatinFont: '英文 / 数字', customCjkFont: '中文',
+        customLatinFontPlaceholder: '留空跟随默认，如 Inter, Google Sans', customCjkFontPlaceholder: '留空默认 Noto Sans SC / 思源黑体',
+        panelShadow: '面板阴影', shadowNone: '无', shadowSubtle: '轻', shadowRich: '深',
+        panelAnimation: '面板渐显动画', animNone: '无', animSlow: '慢', animFast: '快',
+        hoverModelMenu: '悬停展开模型菜单',
+        cacheHitDecimal: '保留一位小数', showCompactionCount: '显示压缩轮数',
+        showAvgTps: '全对话均值', showConversationUsage: '全对话累计',
+        contextWarnPct: '提醒 (%)', contextCriticalPct: '过载 (%)',
+        showTimeline: '右侧对话时间轴', showTimelineTip: '在对话右侧边缘显示极简刻度线：悬停查看首行摘要与时间，点击快捷跳转。',
+        customBubbleColor: '气泡颜色跟随主题色',
+        customBubbleColorHint: '开启后对话气泡与 AI 回复竖线自动使用全局主题色；点击消息操作栏圆点可单独标注。',
+        bubblePreviewUser: '帮我看看这个报错怎么修？', bubblePreviewAgent: '正在排查堆栈信息与相关代码…',
+        launchPanel: '新对话页显示启动面板', launchPanelTip: '在新对话页或空白会话上方显示卡片：问候、额度、用量与活跃度。',
+        launchWallpaper: '壁纸', launchWallpaperPick: '选择图片…', launchWallpaperRemove: '移除',
+        launchWallpaperUnreadable: '无法读取这张图片', launchWallpaperFailed: '保存失败',
+        launchLayout: '布局', launchLayoutSide: '左图右文', launchLayoutOverlay: '图片作背景',
+        launchPanelWidth: '卡片宽度', launchWidthNarrow: '窄', launchWidthWide: '宽',
+        launchPanelHeight: '卡片高度', launchHeightAuto: '低', launchHeightTall: '高',
+        launchImageWidth: '图片大小', launchImageSmall: '小', launchImageLarge: '大',
+        launchImageFade: '边缘渐变', launchFadeNone: '无', launchFadeFull: '宽',
+        launchFocusY: '图片位置', launchFocusTop: '顶部', launchFocusBottom: '底部',
+        launchGreeting: '问候语', launchGreetingHint: '留空则按时间自动问候。用 | 分隔多条每日轮换；支持 {时段} {星期} {日期}。',
+        launchShowQuota: '额度', launchShowUsage: '用量', launchShowHeatmap: '活跃度', launchShowModels: '模型占比',
+        showDesktopPet: 'Windows 桌面桌宠', desktopPetTip: '在桌面显示可拖动的桌宠，用于查看会话状态或快速发起新对话。',
+        inputPet: '输入框右上角', inputPetTip: '像素小猫站在输入框右上角，跟随对话切换状态（空闲/工作/完成/出错/10分钟休眠），点击可互动跳跃。',
+        inputPetKind: '形象', inputPetKindSprite: '像素猫', inputPetKindCustom: '我的图片', inputPetSize: '大小',
+        inputPetCustomHint: '每个状态一张图，未设状态回退使用「空闲」图；支持 GIF / APNG / 动图 WebP。',
+        petState_idle: '空闲', petState_running: '工作中', petState_done: '完成', petState_failed: '出错', petState_sleeping: '睡着',
         panelLayout: '面板高度', naturalLayout: '自然高度', matchedLayout: '对齐高度',
         density: '面板间距', compact: '紧凑', standard: '标准', spacious: '舒展',
         labelCase: '面板大小写', lowercase: '全小写', titlecase: '首字母大写',
@@ -895,7 +1211,39 @@ export function buildSidebarRuntimeCode() {
         sidebarStats: '統計', sidebarSettings: '設定', sidebarFx: '模型', sidebarNavigation: 'Sidebar 頁面',
         settingsLanguage: '設定語言', language: '統計面板語言', languageScopeNote: '僅影響 agy-capsule 自身介面，不影響 T3 Code 原生介面。',
         langEn: 'English', langZhCn: '简体中文', langZhTw: '繁體中文',
-        appearanceSection: '外觀', featuresSection: '功能', usageSection: '用量統計',
+        appearanceSection: '外觀', sessionCapsuleSection: '工作階段膠囊', quotaCapsuleSection: '額度膠囊',
+        alertCapsuleSection: '提醒膠囊', chatWindowSection: '對話視窗', launchSection: '啟動面板',
+        inputPetSection: '桌寵【實驗性】', featuresSection: '功能', usageSection: '用量統計',
+        themeColor: '主題色', fontFamily: '字體', fontPresets: '預設',
+        fontSourceHan: '思源黑體 / Noto', fontGoogleSans: 'Google Sans', fontSystem: '系統預設', fontCustom: '自訂',
+        customLatinFont: '英文 / 數字', customCjkFont: '中文',
+        customLatinFontPlaceholder: '留空跟隨預設，如 Inter, Google Sans', customCjkFontPlaceholder: '留空預設 Noto Sans SC / 思源黑體',
+        panelShadow: '面板陰影', shadowNone: '無', shadowSubtle: '輕', shadowRich: '深',
+        panelAnimation: '面板漸顯動畫', animNone: '無', animSlow: '慢', animFast: '快',
+        hoverModelMenu: '懸停展開模型選單',
+        cacheHitDecimal: '保留一位小數', showCompactionCount: '顯示壓縮輪數',
+        showAvgTps: '全對話均值', showConversationUsage: '全對話累計',
+        contextWarnPct: '提醒 (%)', contextCriticalPct: '過載 (%)',
+        showTimeline: '右側對話時間軸', showTimelineTip: '在對話右側邊緣顯示極簡刻度線：懸停檢視首行摘要與時間，點擊快捷跳轉。',
+        customBubbleColor: '氣泡顏色跟隨主題色',
+        customBubbleColorHint: '開啟後對話氣泡與 AI 回覆豎線自動使用全域主題色；點擊訊息操作列圓點可單獨標註。',
+        bubblePreviewUser: '幫我看看這個報錯怎麼修？', bubblePreviewAgent: '正在排查堆疊資訊與相關程式碼…',
+        launchPanel: '新對話頁顯示啟動面板', launchPanelTip: '在新對話頁或空白對話上方顯示卡片：問候、額度、用量與活躍度。',
+        launchWallpaper: '桌布', launchWallpaperPick: '選擇圖片…', launchWallpaperRemove: '移除',
+        launchWallpaperUnreadable: '無法讀取這張圖片', launchWallpaperFailed: '儲存失敗',
+        launchLayout: '版面', launchLayoutSide: '左圖右文', launchLayoutOverlay: '圖片作背景',
+        launchPanelWidth: '卡片寬度', launchWidthNarrow: '窄', launchWidthWide: '寬',
+        launchPanelHeight: '卡片高度', launchHeightAuto: '低', launchHeightTall: '高',
+        launchImageWidth: '圖片大小', launchImageSmall: '小', launchImageLarge: '大',
+        launchImageFade: '邊緣漸層', launchFadeNone: '無', launchFadeFull: '寬',
+        launchFocusY: '圖片位置', launchFocusTop: '頂部', launchFocusBottom: '底部',
+        launchGreeting: '問候語', launchGreetingHint: '留空則依時間自動問候。用 | 分隔多條每日輪換；支援 {時段} {星期} {日期}。',
+        launchShowQuota: '額度', launchShowUsage: '用量', launchShowHeatmap: '活躍度', launchShowModels: '模型佔比',
+        showDesktopPet: 'Windows 桌面桌寵', desktopPetTip: '在桌面顯示可拖曳的桌寵，用於檢視工作階段狀態或快速發起新對話。',
+        inputPet: '輸入框右上角', inputPetTip: '像素小貓站在輸入框右上角，跟隨對話切換狀態（閒置/工作中/完成/出錯/10分鐘休眠），點擊可互動跳躍。',
+        inputPetKind: '形象', inputPetKindSprite: '像素貓', inputPetKindCustom: '我的圖片', inputPetSize: '大小',
+        inputPetCustomHint: '每個狀態一張圖，未設狀態回退使用「閒置」圖；支援 GIF / APNG / 動圖 WebP。',
+        petState_idle: '閒置', petState_running: '工作中', petState_done: '完成', petState_failed: '出錯', petState_sleeping: '睡著',
         panelLayout: '面板高度', naturalLayout: '自然高度', matchedLayout: '對齊高度',
         density: '面板間距', compact: '緊湊', standard: '標準', spacious: '舒展',
         labelCase: '面板大小寫', lowercase: '全小寫', titlecase: '首字母大寫',
@@ -1045,6 +1393,7 @@ export function buildSidebarRuntimeCode() {
       } catch {}
 
       function applyRootAttrs(prefs) {
+        const ui = globalThis.__t3CapsuleUI;
         const d = rootEl.dataset;
         d.panelLayout = prefs.panelLayout || 'natural';
         d.density = prefs.density || 'compact';
@@ -1063,6 +1412,12 @@ export function buildSidebarRuntimeCode() {
         d.highlightActiveModel = String(prefs.highlightActiveModel === true);
         d.showModelDots = String(prefs.showModelDots !== false);
         d.language = prefs.language || 'en';
+
+        const themeHex = ui?.THEME_ACCENTS?.[prefs.themeColor || 'blue'] || '#3b82f6';
+        rootEl.style.setProperty('--agy-theme-accent', themeHex);
+        if (ui?.resolveFontStack) {
+          rootEl.style.setProperty('--agy-font-family', ui.resolveFontStack(prefs));
+        }
 
         const order = String(prefs.columnOrder || 'label,value,percent').split(',');
         for (const f of ['label', 'value', 'percent']) {
@@ -1132,7 +1487,7 @@ export function buildSidebarRuntimeCode() {
         const cacheMeterFill = q('#cache-meter-fill');
         const cacheKEl = q('#val-cache-hit-k');
         if (cachePctEl) {
-          cachePctEl.textContent = v.cacheHitText;
+          cachePctEl.textContent = v.cacheHitText + (v.cacheMissSuffix || '');
           cachePctEl.style.color = v.cacheStatus === 'cold' ? '#e06c75' : v.cacheStatus === 'warning' ? '#d4940a' : '';
           cachePctEl.style.textDecoration = v.cacheStatus === 'cold' ? 'line-through' : 'none';
           cachePctEl.style.opacity = v.cacheStatus === 'cold' ? '0.65' : '1';
@@ -1153,7 +1508,7 @@ export function buildSidebarRuntimeCode() {
 
         // Context breakdown
         q('#used-pct').textContent = v.summaryPctText;
-        q('#used-fraction').textContent = v.summaryFracText;
+        q('#used-fraction').textContent = (v.compactionPrefix || '') + v.summaryFracText;
         q('#seg-turn0').style.width = v.segTurn0W;
         q('#seg-read').style.width = v.segReadW;
         q('#seg-think').style.width = v.segThinkW;
@@ -1167,12 +1522,44 @@ export function buildSidebarRuntimeCode() {
         q('#val-think-pct').textContent = v.thinkPct;
         q('#val-out-pct').textContent = v.writePct;
 
-        // Request metrics
+        // Request metrics & session avg TPS
         const genBlock = q('[data-generation-block]');
         if (genBlock) {
           genBlock.hidden = prefs.showRequestMetrics === false || !v.hasRequestMetrics;
           q('[data-generation="timing"]').textContent = v.timingVal;
           q('[data-generation="speed"]').textContent = v.speedVal;
+          const avgRow = genBlock.querySelector('[data-generation-row="avg"]');
+          const avgNode = genBlock.querySelector('[data-generation="avg"]');
+          if (avgRow && avgNode) {
+            avgRow.hidden = !v.hasAvgTps;
+            if (v.hasAvgTps) {
+              avgRow.title = v.t.avgSpeedTip || '';
+              avgNode.textContent = v.avgSpeedText;
+            }
+          }
+        }
+
+        // Conversation cumulative token usage
+        const cuBlock = q('[data-conv-usage-block]');
+        if (cuBlock) {
+          cuBlock.hidden = !v.hasConversationUsage;
+          if (v.hasConversationUsage && v.convUsage) {
+            const reqNode = cuBlock.querySelector('[data-conv-usage="reqs"]');
+            const totNode = cuBlock.querySelector('[data-conv-usage="total"]');
+            if (reqNode) reqNode.textContent = v.convUsage.requestsText;
+            if (totNode) totNode.textContent = v.convUsage.total;
+            const rSeg = cuBlock.querySelector('[data-conv-seg="cacheRead"]');
+            const uSeg = cuBlock.querySelector('[data-conv-seg="uncached"]');
+            const oSeg = cuBlock.querySelector('[data-conv-seg="output"]');
+            if (rSeg) rSeg.style.width = v.convUsage.cacheReadW;
+            if (uSeg) uSeg.style.width = v.convUsage.uncachedW;
+            if (oSeg) oSeg.style.width = v.convUsage.outputW;
+            cuBlock.title = [
+              v.t.usageCacheRead + ': ' + v.convUsage.cacheRead,
+              v.t.usageUncached + ': ' + v.convUsage.uncached,
+              v.t.usageOutput + ': ' + v.convUsage.output,
+            ].join('\\n');
+          }
         }
 
         // Turn metrics
@@ -1294,6 +1681,7 @@ export function buildSidebarRuntimeCode() {
       }
 
       function renderSettings() {
+        const ui = globalThis.__t3CapsuleUI;
         const prefs = state.prefs || {};
         const setDict = SIDEBAR_DICT[prefs.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
         for (const cb of qa('.settings input[type="checkbox"][name], .fx-section input[type="checkbox"][name]')) {
@@ -1307,6 +1695,61 @@ export function buildSidebarRuntimeCode() {
         for (const num of qa('.settings input[type="number"][name]')) {
           if (shadowRoot.activeElement !== num) num.value = String(prefs[num.name] ?? '');
         }
+        for (const rng of qa('.settings input[type="range"][name]')) {
+          if (shadowRoot.activeElement !== rng && prefs[rng.name] !== undefined) rng.value = String(prefs[rng.name]);
+        }
+        for (const sel of qa('.settings select[name]')) {
+          if (shadowRoot.activeElement !== sel && prefs[sel.name] !== undefined) sel.value = String(prefs[sel.name]);
+        }
+        const dpWrap = q('[data-desktop-pet-wrap]');
+        if (dpWrap) dpWrap.hidden = state.data?.desktopPetSupported === false;
+
+        const themeHex = ui?.THEME_ACCENTS?.[prefs.themeColor || 'blue'] || '#3b82f6';
+        const bubblePreview = q('#pv-bubble-preview');
+        if (bubblePreview) {
+          const on = prefs.customBubbleColorEnabled === true;
+          bubblePreview.dataset.colored = String(on);
+          if (on) bubblePreview.style.setProperty('--pv-bubble-accent', themeHex);
+          else bubblePreview.style.removeProperty('--pv-bubble-accent');
+        }
+
+        const fontLbl = q('#setting-font-label');
+        if (fontLbl) {
+          const fKey = prefs.fontFamily || 'sourceHan';
+          const customLabel = [prefs.customLatinFont, prefs.customCjkFont].filter(Boolean).join(' / ');
+          fontLbl.textContent = fKey === 'custom' && customLabel
+            ? customLabel
+            : (setDict[{ sourceHan: 'fontSourceHan', googleSans: 'fontGoogleSans', system: 'fontSystem', custom: 'fontCustom' }[fKey] || 'fontSourceHan'] || 'Noto Sans SC / Source Han');
+        }
+        for (const inp of qa('[data-input-setting]')) {
+          const key = inp.dataset.inputSetting;
+          if (key === 'customLatinFont') inp.placeholder = setDict.customLatinFontPlaceholder || '';
+          if (key === 'customCjkFont') inp.placeholder = setDict.customCjkFontPlaceholder || '';
+          if (shadowRoot.activeElement !== inp) inp.value = String(prefs[key] ?? '');
+        }
+
+        const launchOptions = q('#setting-launch-options');
+        if (launchOptions) launchOptions.hidden = prefs.launchPanel !== true;
+        const launchImgRow = q('[data-setting-card="launchImageWidth"]');
+        if (launchImgRow) launchImgRow.hidden = prefs.launchLayout === 'overlay';
+        const launchFadeRow = q('[data-setting-card="launchImageFade"]');
+        if (launchFadeRow) launchFadeRow.hidden = prefs.launchLayout === 'overlay';
+        const launchRemove = q('#setting-launch-wallpaper-remove');
+        if (launchRemove) launchRemove.hidden = prefs.launchWallpaper !== 'custom';
+        const launchGreet = q('.settings textarea[name="launchGreeting"]');
+        if (launchGreet) {
+          launchGreet.placeholder = setDict.launchGreetingHint || '';
+          if (shadowRoot.activeElement !== launchGreet) launchGreet.value = String(prefs.launchGreeting || '');
+        }
+
+        const petOptions = q('#setting-pet-options');
+        if (petOptions) petOptions.hidden = prefs.inputPet !== true;
+        const petCustom = q('#setting-pet-custom');
+        if (petCustom) petCustom.hidden = prefs.inputPetKind !== 'custom';
+        for (const btn of qa('[data-pet-remove]')) {
+          btn.hidden = !(prefs.inputPetImages || []).includes(btn.dataset.petRemove);
+        }
+
         const card3d = q('#fx-orch-3d-card');
         if (card3d) card3d.hidden = prefs.orchestratorMode !== 'custom3d';
         for (const sw of qa('[data-pick-setting]')) {
@@ -1667,7 +2110,136 @@ export function buildSidebarRuntimeCode() {
         else if (btn.id === 'sidebar-tab-fx') setView('fx');
       });
 
+      async function shrinkImage(file, maxSide = 1600) {
+        const bitmap = await createImageBitmap(file);
+        try {
+          const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          for (const quality of [0.9, 0.8, 0.7]) {
+            const dataUrl = canvas.toDataURL('image/webp', quality);
+            if (dataUrl.startsWith('data:image/webp') && dataUrl.length < 7_500_000) return dataUrl;
+          }
+          return canvas.toDataURL('image/png');
+        } finally {
+          bitmap.close?.();
+        }
+      }
+      const readFileAsDataUrl = file => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      async function postMediaApi(path, body) {
+        if (!(state.bridgePort > 0)) throw new Error('no-bridge');
+        const res = await fetch('http://127.0.0.1:' + state.bridgePort + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'failed');
+        state.prefs = { ...(state.prefs || {}), ...(data.config || data) };
+        renderAll();
+      }
+
+      const applyCustomFontInputs = () => {
+        const latin = String(q('#setting-custom-latin-font')?.value || '').trim();
+        const cjk = String(q('#setting-custom-cjk-font')?.value || '').trim();
+        commitSetting({
+          fontFamily: latin || cjk ? 'custom' : 'sourceHan',
+          customLatinFont: latin,
+          customCjkFont: cjk,
+        });
+      };
+
+      const fontBtn = q('#setting-font-family');
+      const fontPop = q('#pv-font-pop');
+      fontBtn?.addEventListener('click', e => {
+        e.stopPropagation();
+        if (!fontPop) return;
+        const nextOpen = fontPop.hidden;
+        fontPop.hidden = !nextOpen;
+        fontBtn.setAttribute('aria-expanded', String(nextOpen));
+      });
+      q('#setting-custom-font-apply')?.addEventListener('click', applyCustomFontInputs);
+      rootEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target?.matches?.('[data-input-setting]')) {
+          e.preventDefault();
+          applyCustomFontInputs();
+        }
+      });
+
+      const launchFile = q('#setting-launch-wallpaper-file');
+      const launchNote = q('#setting-launch-wallpaper-note');
+      const setLaunchNote = (msg, isErr) => {
+        if (!launchNote) return;
+        launchNote.dataset.error = isErr ? 'true' : 'false';
+        launchNote.textContent = msg || '';
+        launchNote.hidden = !msg;
+      };
+      launchFile?.addEventListener('change', () => {
+        const file = launchFile.files?.[0];
+        launchFile.value = '';
+        if (!file) return;
+        const sDict = SIDEBAR_DICT[state.prefs?.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
+        setLaunchNote('', false);
+        void shrinkImage(file, 1600)
+          .then(dataUrl => postMediaApi('/api/launch-wallpaper', { dataUrl }))
+          .catch(() => setLaunchNote(sDict.launchWallpaperFailed || 'Failed', true));
+      });
+      q('#setting-launch-wallpaper-remove')?.addEventListener('click', () => {
+        void postMediaApi('/api/launch-wallpaper', { remove: true }).catch(() => {});
+      });
+
+      for (const inp of qa('[data-pet-file]')) {
+        inp.addEventListener('change', () => {
+          const file = inp.files?.[0];
+          inp.value = '';
+          if (!file) return;
+          const st = inp.dataset.petFile;
+          const keep = ['image/gif', 'image/png', 'image/webp'].includes(file.type) && file.size <= 1.5 * 1024 * 1024;
+          const note = q('[data-pet-state="' + st + '"] .pv-launch-note');
+          if (note) { delete note.dataset.error; note.hidden = true; }
+          void (keep ? readFileAsDataUrl(file) : shrinkImage(file, 256))
+            .then(dataUrl => postMediaApi('/api/pet-image', { state: st, dataUrl }))
+            .catch(() => {
+              if (note) {
+                const sDict = SIDEBAR_DICT[state.prefs?.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
+                note.dataset.error = 'true';
+                note.textContent = sDict.launchWallpaperFailed || 'Failed';
+                note.hidden = false;
+              }
+            });
+        });
+      }
+      for (const btn of qa('[data-pet-remove]')) {
+        btn.addEventListener('click', () => {
+          void postMediaApi('/api/pet-image', { state: btn.dataset.petRemove, remove: true }).catch(() => {});
+        });
+      }
+
       rootEl.addEventListener('click', e => {
+        const fontPresetBtn = e.target.closest('[data-font-family-preset]');
+        if (fontPresetBtn) {
+          commitSetting({ fontFamily: fontPresetBtn.dataset.fontFamilyPreset });
+          if (fontPop) { fontPop.hidden = true; fontBtn?.setAttribute('aria-expanded', 'false'); }
+          return;
+        }
+        const customRoleBtn = e.target.closest('[data-custom-font-role]');
+        if (customRoleBtn) {
+          const role = customRoleBtn.dataset.customFontRole;
+          const val = customRoleBtn.dataset.customFontPreset || '';
+          const inp = q(role === 'cjk' ? '#setting-custom-cjk-font' : '#setting-custom-latin-font');
+          if (inp) inp.value = val;
+          applyCustomFontInputs();
+          return;
+        }
         const scaleBtn = e.target.closest('[data-usage-scale]');
         if (scaleBtn) {
           usageScale = scaleBtn.dataset.usageScale === 'week' ? 'week' : 'day';
@@ -1748,7 +2320,7 @@ export function buildSidebarRuntimeCode() {
           commitSetting({ hiddenModels: [...cur] });
           return;
         }
-        const input = e.target.closest('.settings input, .fx-section input');
+        const input = e.target.closest('.settings input, .settings select, .settings textarea, .fx-section input');
         if (!input || !input.name) return;
         if (input.type === 'checkbox') {
           const patch = input.name === 'modelEffortPicker'
@@ -1756,11 +2328,15 @@ export function buildSidebarRuntimeCode() {
             : { [input.name]: input.checked };
           if (input.name === 'showSpeed' && !input.checked) patch.speedEffects = false;
           commitSetting(patch);
-        } else if (input.type === 'number') {
+        } else if (input.type === 'number' || input.type === 'range') {
           const n = Math.round(Number(input.value));
-          const min = Number(input.min || 1);
-          const max = Number(input.max || 999);
+          const min = Number(input.min || 0);
+          const max = Number(input.max || 2000);
           if (Number.isFinite(n)) commitSetting({ [input.name]: Math.max(min, Math.min(max, n)) });
+        } else if (input.tagName === 'SELECT') {
+          commitSetting({ [input.name]: input.value });
+        } else if (input.tagName === 'TEXTAREA') {
+          commitSetting({ [input.name]: String(input.value || '').trim().slice(0, 200) });
         }
       });
 

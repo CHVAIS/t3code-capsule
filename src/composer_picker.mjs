@@ -640,11 +640,57 @@ export function createT3ComposerPicker(deps) {
       handlers.onCommitPref?.({ modelEffortPicker: false });
     });
 
+    let pinnedByClick = false;
+    let hoverCloseTimer = null;
+    const isHoverEnabled = () => Boolean(currentState?.prefs?.hoverModelMenu === true);
+    const clearHoverCloseTimer = () => {
+      if (hoverCloseTimer) {
+        clearTimeout(hoverCloseTimer);
+        hoverCloseTimer = null;
+      }
+    };
+
+    pill.addEventListener('click', ev => {
+      if (!isHoverEnabled()) return;
+      clearHoverCloseTimer();
+      if (panel.matches(':popover-open')) {
+        if (!pinnedByClick) {
+          ev.preventDefault();
+          pinnedByClick = true;
+        } else {
+          pinnedByClick = false;
+        }
+      } else {
+        pinnedByClick = true;
+      }
+    });
+
+    pill.addEventListener('mouseenter', () => {
+      clearHoverCloseTimer();
+      if (!isHoverEnabled() || panel.matches(':popover-open')) return;
+      pinnedByClick = false;
+      try { panel.showPopover(); } catch {}
+    });
+
+    for (const hoverEl of [pill, panel]) {
+      hoverEl.addEventListener('mouseenter', clearHoverCloseTimer);
+      hoverEl.addEventListener('mouseleave', () => {
+        if (!isHoverEnabled() || pinnedByClick) return;
+        hoverCloseTimer = setTimeout(() => {
+          hoverCloseTimer = null;
+          if (!pinnedByClick && ![pill, panel].some(el => el.matches(':hover'))) {
+            try { if (panel.matches(':popover-open')) panel.hidePopover(); } catch {}
+          }
+        }, 180);
+      });
+    }
+
     pill.addEventListener('contextmenu', ev => {
       ev.preventDefault();
       ev.stopPropagation();
       effortBar?.openSettings?.(ev.clientX, ev.clientY, pill, 'slider');
       if (effortBar?.element && !panel.matches(':popover-open')) {
+        pinnedByClick = true;
         panel.showPopover();
         renderPopup(true);
       }
@@ -652,6 +698,10 @@ export function createT3ComposerPicker(deps) {
 
     panel.addEventListener('beforetoggle', ev => {
       const open = ev.newState === 'open';
+      if (!open) {
+        pinnedByClick = false;
+        clearHoverCloseTimer();
+      }
       pill.setAttribute('aria-expanded', String(open));
       pill.dataset.open = String(open);
       if (open) {
@@ -678,6 +728,7 @@ export function createT3ComposerPicker(deps) {
         if (panel.matches(':popover-open')) renderPopup(false);
       },
       dispose() {
+        clearHoverCloseTimer();
         try { if (panel.matches(':popover-open')) panel.hidePopover(); } catch {}
         orchControl?.dispose?.();
         effortBar?.setOpen?.(false);

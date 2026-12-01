@@ -1,5 +1,6 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { sqlitePairStamp } from './sqlite_cache.mjs';
 
 const COUNTERS = ['uncached', 'cacheRead', 'cacheWrite', 'output'];
 const RECENT_WRITE_MS = 60_000;
@@ -62,26 +63,8 @@ export function summarizeUsage(requests = []) {
   };
 }
 
-function fileStamp(filePath) {
-  const stat = statSync(filePath, { bigint: true, throwIfNoEntry: false });
-  if (!stat?.isFile()) return null;
-  return {
-    key: `${stat.ino}:${stat.size}:${stat.mtimeNs}`,
-    size: stat.size,
-    mtimeMs: Number(stat.mtimeMs),
-  };
-}
-
 function pairStamp(filePath) {
-  const db = fileStamp(filePath);
-  if (!db || db.size === 0n) return null;
-  const wal = fileStamp(filePath + '-wal');
-  const activeWal = wal && wal.size > 0n ? wal : null;
-  return {
-    key: db.key + '|' + (activeWal?.key || 'no-wal'),
-    hasWal: Boolean(activeWal),
-    mtimeMs: Math.max(db.mtimeMs, activeWal?.mtimeMs || 0),
-  };
+  return sqlitePairStamp(filePath, { ignoreEmptyWal: true });
 }
 
 function emptyUsageSummary() {
@@ -606,4 +589,125 @@ export function buildUsageUiCode() {
 
     globalThis.__t3CapsuleUsageUI = { dictionaries, localDay, usageTotals, activityView, activityHtml, splitModelName, modelView, modelsHtml };
   })();`;
+}
+
+export function formatTokensNode(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  const n = Math.max(0, Number(value));
+  if (n < 1000) return String(Math.round(n));
+  const k = Math.round(n / 100) / 10;
+  if (k < 100) return k.toFixed(1) + 'K';
+  const kInt = Math.round(n / 1000);
+  if (kInt < 1000) return kInt + 'K';
+  const m = Math.round(n / 100000) / 10;
+  return m >= 100 ? Math.round(n / 1000000) + 'M' : m.toFixed(1) + 'M';
+}
+
+export function createNodeUsagePresentation() {
+  const WEEKS = 53;
+  const toDate = day => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))));
+  const toDay = date => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  const addDays = (day, count) => {
+    const date = toDate(day);
+    date.setUTCDate(date.getUTCDate() + count);
+    return toDay(date);
+  };
+  const weekStart = day => addDays(day, -((toDate(day).getUTCDay() + 6) % 7));
+  const emptyParts = () => ({ requests: 0, uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+  const addParts = (target, source = {}) => {
+    target.requests += source.requests || 0;
+    for (const key of COUNTERS) target[key] += source[key] || 0;
+  };
+  const heatLevel = (tokens, max) => (tokens > 0 && max > 0 ? Math.max(1, Math.ceil(Math.sqrt(tokens / max) * 4)) : 0);
+
+  function usageTotals(data = {}, today = localDay(Date.now())) {
+    const week = weekStart(today);
+    const month = today.slice(0, 7);
+    const parts = { today: emptyParts(), week: emptyParts(), month: emptyParts(), all: emptyParts() };
+    if (data.undated) addParts(parts.all, data.undated);
+    let since = '';
+    for (const day of data.days || []) {
+      addParts(parts.all, day);
+      since ||= day.date;
+      if (day.date > today) continue;
+      if (day.date === today) addParts(parts.today, day);
+      if (day.date >= week) addParts(parts.week, day);
+      if (day.date.slice(0, 7) === month) addParts(parts.month, day);
+    }
+    return {
+      today: tokensOf(parts.today),
+      week: tokensOf(parts.week),
+      month: tokensOf(parts.month),
+      all: tokensOf(parts.all),
+      requests: parts.all.requests,
+      since,
+      parts,
+    };
+  }
+
+  function activityView(data = {}, { today = localDay(Date.now()), scale = 'day', weeks = WEEKS } = {}) {
+    const byDate = new Map((data.days || []).map(day => [day.date, day]));
+    const first = addDays(weekStart(today), -7 * (weeks - 1));
+    const columns = [];
+    let max = 0;
+    for (let week = 0; week < weeks; week++) {
+      const from = addDays(first, week * 7);
+      const days = Array.from({ length: 7 }, (_, offset) => {
+        const date = addDays(from, offset);
+        const day = byDate.get(date);
+        return {
+          from: date, to: date,
+          tokens: tokensOf(day || {}),
+          requests: day?.requests || 0,
+          uncached: day?.uncached || 0,
+          cacheRead: day?.cacheRead || 0,
+          cacheWrite: day?.cacheWrite || 0,
+          output: day?.output || 0,
+          future: date > today,
+        };
+      });
+      const sum = key => days.reduce((total, day) => total + day[key], 0);
+      const cells = scale === 'week'
+        ? [{
+          from, to: addDays(from, 6),
+          tokens: sum('tokens'), requests: sum('requests'),
+          uncached: sum('uncached'), cacheRead: sum('cacheRead'), cacheWrite: sum('cacheWrite'), output: sum('output'),
+          future: false,
+        }]
+        : days;
+      for (const cell of cells) max = Math.max(max, cell.tokens);
+      columns.push({ month: week > 0 && from.slice(0, 7) !== addDays(from, -7).slice(0, 7) ? from.slice(0, 7) : '', cells });
+    }
+    for (const column of columns) for (const cell of column.cells) cell.level = heatLevel(cell.tokens, max);
+    return { scale: scale === 'week' ? 'week' : 'day', columns };
+  }
+
+  const TIER_LABEL = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', extra: 'Extra', max: 'Max', thinking: 'Thinking' };
+  const PAREN_TIER_RE = /^(.*?)\s*\((?:thinking[\s,/-]+)?(off|minimal|low|medium|high|xhigh|extra|max)(?:\s+thinking)?\)$/i;
+  const PAREN_THINK_RE = /^(.*?)\s*\((thinking)\)$/i;
+  const SLUG_TIER_RE = /^([^\s()]+?)(?:-thinking)?-(off|minimal|low|medium|high|xhigh|extra|max)(?:-thinking)?$/i;
+  const SLUG_THINK_RE = /^([^\s()]+)-(thinking)$/i;
+
+  function splitModelName(raw) {
+    const trimmed = String(raw || '').trim().replace(/^models\//i, '').trim();
+    if (!trimmed) return { key: '', family: '', tier: '', isDisplay: false };
+    let family = trimmed;
+    let tier = '';
+    let match = PAREN_TIER_RE.exec(trimmed) || PAREN_THINK_RE.exec(trimmed);
+    if (match && match[1].trim()) {
+      family = match[1].trim();
+      tier = TIER_LABEL[match[2].toLowerCase()] || match[2];
+    } else if (!/\s/.test(trimmed)) {
+      match = SLUG_TIER_RE.exec(trimmed) || SLUG_THINK_RE.exec(trimmed);
+      if (match && match[1].length >= 2) {
+        family = match[1];
+        tier = TIER_LABEL[match[2].toLowerCase()] || match[2];
+      }
+    }
+    const key = family.toLowerCase().replace(/[\s._-]+/g, '-');
+    const isDisplay = /\s|[A-Z]/.test(family);
+    return { key, family, tier, isDisplay };
+  }
+
+  return { localDay: (epochMs = Date.now()) => localDay(epochMs), usageTotals, activityView, splitModelName };
 }

@@ -1,5 +1,9 @@
 # Third-party notices
 
+## agy-capsule
+
+Portions of the UI, telemetry decoding, conversation timeline, turn bubble coloring, launch panel, composer input pet, Windows desktop pet (`src/desktop_pet.mjs`, `src/desktop_pet.ps1`, `src/pet-atlas.ps1`, and `src/pet-assets/*`), and right-side panel modules are adapted from [Lumidarin/agy-capsule](https://github.com/Lumidarin/agy-capsule/tree/f4360421bfefa45292e1103b43c6065b25952c6e) (`v1.6.2`), distributed under the MIT License.
+
 ## antigravity-Codex-Claude-effort-slider
 
 The effort slider and motion styles incorporate code from [LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider/tree/c45c3fccaba43d238bce22d5023d7233e4be5ec1), distributed under the following license:

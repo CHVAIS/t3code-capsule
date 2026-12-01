@@ -10,7 +10,7 @@ import {
   resolvePackageRoot,
 } from './paths.mjs';
 
-const QUOTA_CACHE_TTL_MS = 15_000;
+const QUOTA_CACHE_TTL_MS = 5_000;
 const FRESH_MS = 45_000;
 
 export function normalizeGroups(rawGroups) {

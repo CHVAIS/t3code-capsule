@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { antigravityProfileHash, emailHashOf, resolveT3StateDbPath, resolveT3UserDataDir } from './paths.mjs';
 import { resolveT3SqliteTables } from './t3_adapter.mjs';
 import { classifyRequestError, visibleLocalRequestError } from './errors.mjs';
-import { summarizeGeneration, summarizeTurnQueue, summarizeTurnSpeed } from './metrics.mjs';
+import { summarizeConversationSpeed, summarizeGeneration, summarizeTurnQueue, summarizeTurnSpeed } from './metrics.mjs';
 import { createSqliteSnapshotCache } from './sqlite_cache.mjs';
 
 export { summarizeGeneration };
@@ -443,20 +443,27 @@ function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = tru
   }
 
   let epochStart = 0;
+  const compactionIndices = new Set();
   if (turns.length > 0) {
+    let foundLatestCp = false;
     for (const cp of cpRows) {
       const postIdx = turns.findIndex(t => t.lastStepIndex >= cp.idx);
       if (postIdx >= 0) {
-        epochStart = postIdx;
-        break;
+        compactionIndices.add(postIdx);
+        if (!foundLatestCp) {
+          epochStart = postIdx;
+          foundLatestCp = true;
+        }
       }
     }
     for (let i = epochStart + 1; i < turns.length; i++) {
       if (turns[i].contextTokens < turns[i - 1].contextTokens * 0.7) {
+        compactionIndices.add(i);
         epochStart = i;
       }
     }
   }
+  const compactionCount = Math.max(cpRows.length, compactionIndices.size);
 
   const latest = turns.at(-1) || {
     uncachedIn: 0,
@@ -516,6 +523,7 @@ function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = tru
   let turnQueue = null;
   let turnSpeed = null;
   let requestError = classifyRequestError();
+  let cacheMissCount = 0;
   if (subagent) {
     const latestStep = steps.findLast(step => ![17, 23].includes(step.step_type));
     const executionId = latestStep?.executionId;
@@ -526,6 +534,7 @@ function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = tru
       const linked = request.stepIndices.map(idx => executionByStep.get(idx)).filter(Boolean);
       return linked.length > 0 && linked.every(id => id === executionId);
     }) : [];
+    cacheMissCount = childRequests.filter(r => r.contextTokens > 0 && r.cachedIn === 0).length;
     const childExecutors = executors.filter(item => item.executionId === executionId);
     turnQueue = subSteps.length ? summarizeTurnQueue(childRequests, subSteps, subSteps[0]?.idx, childExecutors, true) : null;
     requestError = visibleLocalRequestError(childRequests.at(-1), subSteps);
@@ -552,9 +561,32 @@ function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = tru
     turnQueue = summarizeTurnQueue(parsedRequests, steps, userStepIndex, executors, false);
     turnSpeed = summarizeTurnSpeed(parsedRequests, steps, userStepIndex);
     requestError = visibleLocalRequestError(latestTurnRequest, steps);
+    cacheMissCount = parsedRequests.filter(r =>
+      r.contextTokens > 0
+      && (userStepIndex === null || r.lastStepIndex < 0 || r.lastStepIndex >= userStepIndex)
+      && r.cachedIn === 0
+    ).length;
     if (metricsUserStepIndex !== null) {
       turnMetrics = summarizeTurnMetrics(parsedRequests, steps, metricsUserStepIndex, executors);
     }
+  }
+
+  const conversationSpeed = summarizeConversationSpeed(parsedRequests);
+  const conversationUsage = { uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0, requests: 0 };
+  const seenUsageIds = new Set();
+  for (const row of rawRows) {
+    const parsed = parseUsageRow(row.data, () => undefined);
+    if (!parsed) continue;
+    if (parsed.id) {
+      if (seenUsageIds.has(parsed.id)) continue;
+      seenUsageIds.add(parsed.id);
+    }
+    conversationUsage.uncached += parsed.uncached;
+    conversationUsage.cacheRead += parsed.cacheRead;
+    conversationUsage.cacheWrite += parsed.cacheWrite;
+    conversationUsage.output += parsed.output;
+    conversationUsage.total += parsed.uncached + parsed.cacheRead + parsed.cacheWrite + parsed.output;
+    conversationUsage.requests++;
   }
 
   return {
@@ -570,6 +602,12 @@ function readAntigravityConversationDbUncached(dbPath, _includeTurnMetrics = tru
     totalThinkingTokens,
     generation,
     speedCompletedAtMs,
+    avgTps: conversationSpeed.avgTps,
+    tpsStdDev: conversationSpeed.tpsStdDev,
+    measuredSpeedRequests: conversationSpeed.measuredRequests,
+    compactionCount,
+    cacheMissCount,
+    conversationUsage,
     turnMetrics,
     turnSpeed,
     turnQueue,
@@ -726,8 +764,17 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
     db.exec('PRAGMA busy_timeout = 150');
     const schema = resolveT3SqliteTables(db);
     const { tables } = schema;
+    const threadCols = new Set(db.prepare(`PRAGMA table_info("${tables.threads}")`).all().map(c => c.name));
+    const threadSelectCols = [
+      'thread_id',
+      threadCols.has('project_id') ? 'project_id' : "'' AS project_id",
+      threadCols.has('title') ? 'title' : "'' AS title",
+      'default_provider',
+      'provider_instance_id',
+      'active_provider_thread_id',
+    ].join(', ');
     const threadRow = db.prepare(
-      `SELECT thread_id, default_provider, provider_instance_id, active_provider_thread_id FROM "${tables.threads}" WHERE thread_id = ? LIMIT 1`
+      `SELECT ${threadSelectCols} FROM "${tables.threads}" WHERE thread_id = ? LIMIT 1`
     ).get(threadId);
 
     const runRow = db.prepare(
@@ -847,9 +894,12 @@ export function resolveThreadMapping(threadId, userDataDir = resolveT3UserDataDi
 
     return {
       threadId,
+      projectId: threadRow?.project_id || '',
+      threadTitle: threadRow?.title || '',
       providerInstanceId,
       driver,
       model: runPayload?.modelSelection?.model || '',
+      runStatus: runRow?.status || '',
       isRunning: runRow?.status === 'running',
       nativeThreadId,
       candidateNativeThreads,
@@ -1091,9 +1141,12 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
 
   const empty = {
     threadId: threadId || '',
+    projectId: mapping?.projectId || '',
+    threadTitle: mapping?.threadTitle || '',
     providerInstanceId: activeInstanceId,
     driver: activeDriver,
     model: selectedModel?.model || mapping?.model || '',
+    runStatus: mapping?.runStatus || '',
     isRunning: Boolean(mapping?.isRunning),
     cachedIn: 0,
     uncachedIn: 0,
@@ -1106,6 +1159,12 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
     totalThinkingTokens: 0,
     generation: summarizeGeneration(),
     speedCompletedAtMs: 0,
+    avgTps: null,
+    tpsStdDev: null,
+    measuredSpeedRequests: 0,
+    compactionCount: 0,
+    cacheMissCount: 0,
+    conversationUsage: null,
     turnMetrics: null,
     turnSpeed: null,
     turnQueue: null,
@@ -1196,4 +1255,38 @@ export function inspectThread(threadId, userDataDir = resolveT3UserDataDir(), se
     return { ...empty, requestError: t3Error, health: primaryHealth };
   }
   return primaryHealth ? { ...empty, health: primaryHealth } : empty;
+}
+
+export function readThreadTimeline(threadId, userDataDir = resolveT3UserDataDir()) {
+  if (!threadId) return [];
+  const stateDbPath = resolveT3StateDbPath(userDataDir);
+  if (!existsSync(stateDbPath)) return [];
+  const db = new DatabaseSync(stateDbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 150');
+    const { tables, present } = resolveT3SqliteTables(db);
+    if (!tables.messages || !present.has(tables.messages)) return [];
+    const rows = db.prepare(
+      `SELECT message_id, created_at, payload_json FROM "${tables.messages}" WHERE thread_id = ? AND role = 'user' ORDER BY created_at ASC, rowid ASC`
+    ).all(threadId);
+    return rows.map((row, idx) => {
+      const p = tryJson(row.payload_json);
+      const raw = String(p?.text ?? '').replace(/\r/g, '\n');
+      let summary = '';
+      for (const part of raw.split('\n')) {
+        const line = part.replace(/\s+/g, ' ').trim();
+        if (line) {
+          summary = line.length > 64 ? line.slice(0, 63) + '…' : line;
+          break;
+        }
+      }
+      const parsedMs = Date.parse(row.created_at || '');
+      const createdAtMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+      return { idx, id: row.message_id || '', createdAtMs, summary };
+    });
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
 }

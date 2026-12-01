@@ -47,6 +47,33 @@ export function summarizeTurnSpeed(requests, steps, userStepIndex) {
   };
 }
 
+export function summarizeConversationSpeed(requests = []) {
+  let totalOutput = 0;
+  let totalDuration = 0;
+  let measuredRequests = 0;
+  const tpsValues = [];
+  for (const request of requests) {
+    if ((request?.requestError?.kind || 'none') !== 'none') continue;
+    const gen = summarizeGeneration(request?.generation);
+    if (gen.tps === null || !(gen.output > 0) || !(gen.duration > 0)) continue;
+    totalOutput += gen.output;
+    totalDuration += gen.duration;
+    measuredRequests++;
+    tpsValues.push(gen.tps);
+  }
+  let tpsStdDev = null;
+  if (tpsValues.length >= 2) {
+    const mean = tpsValues.reduce((sum, val) => sum + val, 0) / tpsValues.length;
+    const variance = tpsValues.reduce((sum, val) => sum + (val - mean) ** 2, 0) / tpsValues.length;
+    tpsStdDev = Math.sqrt(variance);
+  }
+  return {
+    avgTps: totalDuration > 0 ? totalOutput / totalDuration : null,
+    tpsStdDev,
+    measuredRequests,
+  };
+}
+
 export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [], childExecution = false) {
   if (!Number.isInteger(userStepIndex)) return null;
   const priorPlannerLinks = new Set();
@@ -128,6 +155,8 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
     waits,
     waitingSinceMs,
     hasPendingPlanner: waitingPendingPlanner,
+    hasStreamingPlanner,
+    hasActiveTool,
     turnTerminal,
   };
 }

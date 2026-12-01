@@ -1,15 +1,37 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { UI_VERSION, buildPresentationCode, buildRuntimeBundle, extractThreadIdFromRoute, isValidThreadId, renderPreviewHtml } from '../src/capsule_ui.mjs';
+import { createBubbleColorStore } from '../src/bubble_colors.mjs';
+import {
+  THEME_ACCENTS,
+  UI_VERSION,
+  buildPresentationCode,
+  buildRuntimeBundle,
+  createNodePresentation,
+  extractThreadIdFromRoute,
+  isValidThreadId,
+  renderPreviewHtml,
+} from '../src/capsule_ui.mjs';
 import { createT3ComposerPicker } from '../src/composer_picker.mjs';
+import { desktopPetTurnState, isConversationId, isProjectId } from '../src/desktop_pet.mjs';
 import { classifyRequestError, visibleLocalRequestError } from '../src/errors.mjs';
 import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
-import { summarizeGeneration, summarizeTurnQueue } from '../src/metrics.mjs';
+import { buildPetView, createPetImageStore, petSignature } from '../src/input_pet.mjs';
+import {
+  buildLaunchView,
+  createWallpaperStore,
+  launchGreeting,
+  launchSignature,
+  modelShares,
+  quotaPace,
+} from '../src/launch_panel.mjs';
+import { summarizeConversationSpeed, summarizeGeneration, summarizeTurnQueue } from '../src/metrics.mjs';
 import { createMotionThemes } from '../src/motion_themes.mjs';
-import { createSqliteSnapshotCache } from '../src/sqlite_cache.mjs';
+import { createSqliteSnapshotCache, sqlitePairStamp } from '../src/sqlite_cache.mjs';
 import {
   DEFAULT_CONFIG,
   antigravityProfileHash,
@@ -40,8 +62,8 @@ import {
   resolveT3SqliteTables,
 } from '../src/t3_adapter.mjs';
 import { checkUpstream } from '../scripts/check-upstream.mjs';
-import { classifyModelPool, inspectThread, readLatestT3TurnError, resolveThreadMapping } from '../src/telemetry.mjs';
-import { createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
+import { classifyModelPool, inspectThread, readLatestT3TurnError, readThreadTimeline, resolveThreadMapping } from '../src/telemetry.mjs';
+import { createNodeUsagePresentation, createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
 
 const SAMPLE_THREAD_ID = process.env.T3_CAPSULE_TEST_THREAD_ID || '';
 const TMP_ROOT = join(resolvePackageRoot(), '.tmp-test');
@@ -848,8 +870,8 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 21);
-  assert.equal(bundle.version, 21);
+  assert.equal(UI_VERSION, 22);
+  assert.equal(bundle.version, 22);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
   assert.ok(
     T3_DOM_SELECTORS.modelTriggerIcon?.length > 0 &&
@@ -1442,7 +1464,7 @@ try {
           ok: true,
           status: 200,
           async json() {
-            return { tag_name: 'v1.5.4', name: 'v1.5.4', published_at: '2026-11-27T19:58:41Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.5.4' };
+            return { tag_name: 'v1.6.2', name: 'v1.6.2', published_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.2' };
           },
         };
       }
@@ -1458,7 +1480,7 @@ try {
     assert.equal(upOk.ok, true);
     assert.equal(upOk.upToDate, true);
     assert.equal(upOk.aheadBy, 0);
-    assert.equal(upOk.latestTag, 'v1.5.4');
+    assert.equal(upOk.latestTag, 'v1.6.2');
 
     const mockBehindFetch = async url => {
       if (url.includes('/releases/latest')) {
@@ -1466,7 +1488,7 @@ try {
           ok: true,
           status: 200,
           async json() {
-            return { tag_name: 'v1.5.5', name: 'v1.5.5', published_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.5.5' };
+            return { tag_name: 'v1.6.3', name: 'v1.6.3', published_at: '2026-12-02T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.3' };
           },
         };
       }
@@ -1477,8 +1499,8 @@ try {
           return {
             ahead_by: 2,
             commits: [
-              { sha: 'aaaaaaa1111111', commit: { message: 'fix: minor tweak', committer: { date: '2026-11-30T00:00:00Z' } }, html_url: 'https://example.com/1' },
-              { sha: 'bbbbbbb2222222', commit: { message: 'chore: release 1.5.5\n\nnotes', committer: { date: '2026-12-01T00:00:00Z' } }, html_url: 'https://example.com/2' },
+              { sha: 'aaaaaaa1111111', commit: { message: 'fix: minor tweak', committer: { date: '2026-12-01T00:00:00Z' } }, html_url: 'https://example.com/1' },
+              { sha: 'bbbbbbb2222222', commit: { message: 'chore: release 1.6.3\n\nnotes', committer: { date: '2026-12-02T00:00:00Z' } }, html_url: 'https://example.com/2' },
             ],
           };
         },
@@ -1488,10 +1510,10 @@ try {
     assert.equal(upBehind.ok, true);
     assert.equal(upBehind.upToDate, false);
     assert.equal(upBehind.aheadBy, 2);
-    assert.equal(upBehind.latestTag, 'v1.5.5');
+    assert.equal(upBehind.latestTag, 'v1.6.3');
     assert.equal(upBehind.latestSha, 'bbbbbbb2222222');
     assert.equal(upBehind.commits.length, 2);
-    assert.equal(upBehind.commits[1].message, 'chore: release 1.5.5');
+    assert.equal(upBehind.commits[1].message, 'chore: release 1.6.3');
 
     const upFail = await checkUpstream({
       fetchImpl: async () => { throw new Error('offline'); },
@@ -1500,6 +1522,313 @@ try {
     assert.equal(upFail.upToDate, false);
     assert.ok(upFail.error.includes('offline'));
     console.log('[PASS] Upgrade contract diagnostics, degraded notice & mocked upstream sync checker verified');
+  }
+
+  // 10. agy-capsule v1.6.2 parity suite (WAL/SHM stamp, speed avg/std, timeline, bubble colors, launch panel, pets, UI v22)
+  {
+    // SQLite DB / WAL / SHM header fingerprinting
+    const stampDbPath = join(TMP_ROOT, 'stamp-test.db');
+    const stampDb = new DatabaseSync(stampDbPath);
+    stampDb.exec('CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (1);');
+    stampDb.close();
+    const fixedT = new Date(1_750_000_000_000);
+    utimesSync(stampDbPath, fixedT, fixedT);
+    const s1 = sqlitePairStamp(stampDbPath, { ignoreEmptyWal: true });
+    assert.ok(s1 && !s1.hasWal);
+
+    const stampDb2 = new DatabaseSync(stampDbPath);
+    stampDb2.exec('INSERT INTO t VALUES (2);');
+    stampDb2.close();
+    utimesSync(stampDbPath, fixedT, fixedT);
+    const s2 = sqlitePairStamp(stampDbPath, { ignoreEmptyWal: true });
+    assert.notEqual(s2.key, s1.key, 'sqlitePairStamp must detect DB change counter bumps even with unchanged mtime');
+
+    const walBuf = Buffer.alloc(64);
+    walBuf.writeUInt32BE(0x377f0682, 0);
+    walBuf.writeUInt32BE(1, 12);
+    const shmBuf = Buffer.alloc(96, 1);
+    writeFileSync(stampDbPath + '-wal', walBuf);
+    writeFileSync(stampDbPath + '-shm', shmBuf);
+    utimesSync(stampDbPath + '-wal', fixedT, fixedT);
+    utimesSync(stampDbPath + '-shm', fixedT, fixedT);
+    const w1 = sqlitePairStamp(stampDbPath, { ignoreEmptyWal: true });
+    assert.equal(w1.hasWal, true);
+
+    shmBuf[10] = 9;
+    writeFileSync(stampDbPath + '-shm', shmBuf);
+    utimesSync(stampDbPath + '-wal', fixedT, fixedT);
+    utimesSync(stampDbPath + '-shm', fixedT, fixedT);
+    const w2 = sqlitePairStamp(stampDbPath, { ignoreEmptyWal: true });
+    assert.notEqual(w2.key, w1.key, 'sqlitePairStamp must detect -shm index header changes with identical size/mtime');
+
+    walBuf.writeUInt32BE(77, 16);
+    writeFileSync(stampDbPath + '-wal', walBuf);
+    utimesSync(stampDbPath + '-wal', fixedT, fixedT);
+    const w3 = sqlitePairStamp(stampDbPath, { ignoreEmptyWal: true });
+    assert.notEqual(w3.key, w2.key, 'sqlitePairStamp must detect -wal salt/checkpoint changes');
+
+    // Conversation speed avg + std dev
+    const convSpeed = summarizeConversationSpeed([
+      { requestError: { kind: 'none' }, generation: { ttft: 1, streaming: 1, output: 100 } },
+      { requestError: { kind: 'none' }, generation: { ttft: 1, streaming: 3, output: 100 } },
+      { requestError: { kind: 'rate_limited' }, generation: { ttft: 1, streaming: 1, output: 500 } },
+    ]);
+    assert.equal(convSpeed.measuredRequests, 2);
+    assert.ok(Math.abs(convSpeed.avgTps - 200 / 6) < 0.01);
+    assert.ok(Math.abs(convSpeed.tpsStdDev - 12.5) < 0.01);
+
+    // T3 SQLite timeline reader
+    const tlUd = join(TMP_ROOT, 'tl-ud');
+    mkdirSync(tlUd, { recursive: true });
+    const tlDb = new DatabaseSync(join(tlUd, 'statev2.sqlite'));
+    tlDb.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT);
+      CREATE TABLE orchestration_v2_projection_run_attempts (thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, role TEXT, created_at TEXT, payload_json TEXT);
+    `);
+    tlDb.prepare('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)').run(
+      'msg-1', 'thread-tl-1', 'user', '2026-12-01T01:00:00Z', JSON.stringify({ text: 'First line prompt\nSecond line' })
+    );
+    tlDb.prepare('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)').run(
+      'msg-a', 'thread-tl-1', 'assistant', '2026-12-01T01:00:05Z', JSON.stringify({ text: 'Assistant reply' })
+    );
+    tlDb.prepare('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)').run(
+      'msg-2', 'thread-tl-1', 'user', '2026-12-01T01:01:00Z', JSON.stringify({ text: 'A'.repeat(80) })
+    );
+    tlDb.close();
+    const tlItems = readThreadTimeline('thread-tl-1', tlUd);
+    assert.equal(tlItems.length, 2);
+    assert.equal(tlItems[0].id, 'msg-1');
+    assert.equal(tlItems[0].summary, 'First line prompt');
+    assert.ok(tlItems[0].createdAtMs > 0);
+    assert.equal(tlItems[1].summary.length, 64);
+    assert.ok(tlItems[1].summary.endsWith('…'));
+
+    // Config defaults, migrations, and warning/critical threshold clamping
+    assert.equal(DEFAULT_CONFIG.showTimeline, true);
+    assert.equal(DEFAULT_CONFIG.showDesktopPet, false);
+    assert.equal(DEFAULT_CONFIG.launchPanel, false);
+    assert.equal(DEFAULT_CONFIG.inputPet, false);
+    assert.equal(DEFAULT_CONFIG.customBubbleColorEnabled, false);
+    assert.equal(DEFAULT_CONFIG.hoverModelMenu, false);
+    const v162Cfg = normalizeConfig({
+      contextWarnPct: 90,
+      contextCriticalPct: 80,
+      customFont: 'Inter; color:red{}',
+      launchLayout: 'stacked',
+      themeColor: 'teal',
+      hoverModelMenu: true,
+    });
+    assert.equal(v162Cfg.contextWarnPct, 90);
+    assert.equal(v162Cfg.contextCriticalPct, 91);
+    assert.equal(v162Cfg.customLatinFont, 'Inter color:red');
+    assert.equal(v162Cfg.launchLayout, 'overlay');
+    assert.equal(v162Cfg.themeColor, 'teal');
+    assert.equal(v162Cfg.hoverModelMenu, true);
+
+    // Bubble colors store
+    const bcPath = join(TMP_ROOT, 'capsule-data', 'bubble-colors.json');
+    const bcStore = createBubbleColorStore(bcPath);
+    bcStore.applyPatches([
+      { convId: 'conv-1', turnKey: 'm-1', colorId: 'amber' },
+      { convId: 'conv-1', turnKey: 'm-2', colorId: 'invalid-color' },
+    ]);
+    assert.deepEqual(bcStore.readConversation('conv-1'), { 'm-1': 'amber' });
+    const bcStore2 = createBubbleColorStore(bcPath);
+    assert.deepEqual(bcStore2.readConversation('conv-1'), { 'm-1': 'amber' });
+    bcStore2.applyPatches([{ convId: 'conv-1', turnKey: 'm-1', colorId: '' }]);
+    assert.deepEqual(bcStore2.readConversation('conv-1'), {});
+
+    // Launch panel helpers & media stores (valid 1x1 PNG)
+    const minPngBuf = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    const minPngDataUrl = 'data:image/png;base64,' + minPngBuf.toString('base64');
+    const wpDir = join(TMP_ROOT, 'lp-media');
+    const wpStore = createWallpaperStore(wpDir);
+    assert.equal(wpStore.save('data:text/plain;base64,SGVsbG8=').error, 'type');
+    assert.equal(wpStore.save(minPngDataUrl).ok, true);
+    assert.ok(wpStore.read()?.dataUrl.startsWith('data:image/png;base64,'));
+    wpStore.remove();
+    assert.equal(wpStore.read(), null);
+
+    const paceNow = Date.UTC(2026, 11, 1, 12, 0, 0);
+    assert.ok(Math.abs(quotaPace({ window: '5h', resetTime: new Date(paceNow + 2.5 * 3600_000).toISOString() }, paceNow) - 0.5) < 0.001);
+    const greet = launchGreeting('Hi {period} {weekday}', new Date('2026-12-01T09:00:00'), 'en');
+    assert.ok(greet.startsWith('Hi morning '));
+    const nodePres = createNodePresentation();
+    const usagePres = createNodeUsagePresentation();
+    const todayDay = usagePres.localDay(paceNow);
+    const mockUsageForLp = {
+      ready: true,
+      days: [{ date: todayDay, requests: 2, uncached: 500, cacheRead: 1500, cacheWrite: 0, output: 300, models: [{ name: 'Claude Opus 4.5', requests: 2, uncached: 500, cacheRead: 1500, cacheWrite: 0, output: 300 }] }],
+      undated: { requests: 0, uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    };
+    const shares = modelShares(mockUsageForLp, todayDay, usagePres, nodePres.formatTokens, 'Other');
+    assert.equal(shares.week.length, 1);
+    assert.equal(shares.week[0].pct, '100%');
+    const lpView = buildLaunchView({
+      prefs: { ...DEFAULT_CONFIG, launchPanel: true },
+      quotaGroups: mockGroups,
+      usage: mockUsageForLp,
+      wallpaperKey: 'image/png:100:1',
+      presentation: nodePres,
+      now: paceNow,
+    });
+    assert.ok(lpView.pools.length >= 1);
+    assert.equal(lpView.heat.length, 53);
+    assert.equal(launchSignature(lpView).length, 16);
+
+    // Input pet store & view
+    const petStore = createPetImageStore(wpDir);
+    assert.equal(petStore.save('idle', minPngDataUrl).ok, true);
+    assert.equal(petStore.save('sleeping', minPngDataUrl).ok, true);
+    assert.deepEqual(petStore.present(), ['idle', 'sleeping']);
+    const petView = buildPetView({
+      prefs: { language: 'zh-CN', inputPetKind: 'custom', inputPetSize: 72 },
+      presentation: nodePres,
+      images: { idle: { key: 'k-idle' } },
+    });
+    assert.equal(petView.kind, 'custom');
+    assert.equal(petView.size, 72);
+    assert.equal(petSignature(petView).length, 16);
+    petStore.remove('idle');
+    assert.deepEqual(petStore.present(), ['sleeping']);
+
+    // Desktop pet turn state & PowerShell syntax + BOM check
+    assert.equal(desktopPetTurnState('id-1', { turnQueue: { hasStreamingPlanner: true } }), 'streaming');
+    assert.equal(desktopPetTurnState('id-1', { turnQueue: { hasActiveTool: true } }), 'running');
+    assert.equal(desktopPetTurnState('id-1', { turnQueue: { hasPendingPlanner: true } }), 'thinking');
+    assert.equal(desktopPetTurnState('id-1', { turnMetrics: { state: 'completed' } }), 'completed');
+    assert.equal(desktopPetTurnState('id-1', { turnMetrics: { state: 'failed' } }), 'failed');
+    assert.equal(desktopPetTurnState('id-1', { threadId: 'id-1' }), 'idle');
+    assert.equal(isConversationId('11111111-2222-3333-4444-555555555555'), true);
+    assert.equal(isConversationId('not-a-uuid'), false);
+    assert.equal(isProjectId('proj_1:alpha'), true);
+    const ps1Path = new URL('../src/desktop_pet.ps1', import.meta.url);
+    const ps1Bytes = readFileSync(ps1Path);
+    assert.ok(ps1Bytes[0] === 0xef && ps1Bytes[1] === 0xbb && ps1Bytes[2] === 0xbf, 'desktop_pet.ps1 must keep UTF-8 BOM for PowerShell 5.1');
+    if (process.platform === 'win32') {
+      const ps1File = fileURLToPath(ps1Path).replace(/'/g, "''");
+      const astErrs = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${ps1File}',[ref]$t,[ref]$e);$e.Count`],
+        { encoding: 'utf8', windowsHide: true, timeout: 10_000 }
+      ).trim().split(/\r?\n/).pop();
+      assert.equal(astErrs, '0', 'desktop_pet.ps1 must parse with zero PowerShell AST errors');
+    }
+
+    // UI presentation v1.6.2 view fields & bundle exports
+    const uiCtx3 = { globalThis: {} };
+    runInNewContext(buildPresentationCode(), uiCtx3);
+    const ui3 = uiCtx3.globalThis.__t3CapsuleUI;
+    const v162View = ui3.computeView({
+      contextTokens: 65_000,
+      maxContextTokens: 100_000,
+      cachedIn: 5_000,
+      cacheMissCount: 2,
+      compactionCount: 3,
+      avgTps: 42.5,
+      tpsStdDev: 3.2,
+      measuredSpeedRequests: 4,
+      conversationUsage: { total: 12_000, requests: 4, cacheRead: 9_000, uncached: 2_000, output: 1_000 },
+      prefs: {
+        language: 'en',
+        cacheHitDecimal: true,
+        showCompactionCount: true,
+        showAvgTps: true,
+        showConversationUsage: true,
+        autoCompactEnabled: false,
+        contextWarnPct: 60,
+        contextCriticalPct: 70,
+      },
+    });
+    assert.equal(v162View.cacheHitText, '7.7%');
+    assert.equal(v162View.cacheMissSuffix, ' (2 miss)');
+    assert.equal(v162View.compactionPrefix, '3 comp · ');
+    assert.equal(v162View.avgSpeedText, '42.5 ± 3.2 tok/s');
+    assert.equal(v162View.convUsage?.total, '12K');
+    assert.equal(v162View.convUsage?.requestsText, '(4 reqs)');
+    assert.equal(v162View.contextTone, 'warning');
+    const vCrit = ui3.computeView({
+      contextTokens: 75_000,
+      maxContextTokens: 100_000,
+      prefs: { autoCompactEnabled: false, contextWarnPct: 60, contextCriticalPct: 70 },
+    });
+    assert.equal(vCrit.contextTone, 'error');
+    assert.equal(THEME_ACCENTS.blue, '#3b82f6');
+    for (const sym of [
+      'applyBubbleColors', 'applyTimeline', 'applyLaunchPanel', 'applyLaunchWallpaper',
+      'applyInputPet', 'hoverModelMenu', 'desktopPetSupported', 'startNewChat', 'openThread',
+    ]) {
+      assert.ok(bundle.code.includes(sym), `Runtime bundle must expose/contain ${sym}`);
+    }
+
+    // Loopback HTTP bridge media & bubble color endpoints
+    let httpWallpaper = 'none';
+    const httpPet = new Set();
+    const httpBc = createBubbleColorStore(join(TMP_ROOT, 'http-bc.json'));
+    const srv162 = startHttpBridge({
+      port: 0,
+      getStatus: () => ({ ok: true }),
+      getQuota: () => ({ groups: [] }),
+      onLaunchWallpaper: body => {
+        httpWallpaper = body?.remove ? 'none' : 'custom';
+        return { ok: true, launchWallpaper: httpWallpaper };
+      },
+      onPetImage: body => {
+        if (!['idle', 'running', 'done', 'failed', 'sleeping'].includes(body?.state)) return { error: 'state' };
+        if (body?.remove) httpPet.delete(body.state);
+        else httpPet.add(body.state);
+        return { ok: true, inputPetImages: [...httpPet] };
+      },
+      getBubbleColors: cid => (cid ? httpBc.readConversation(cid) : httpBc.readAll()),
+      onBubbleColors: body => {
+        httpBc.applyPatches(body?.patches || [{ convId: body.convId, turnKey: body.turnKey, colorId: body.colorId || '' }]);
+        return { ok: true };
+      },
+    });
+    await new Promise(resolve => srv162.once('listening', resolve));
+    const p162 = srv162.address().port;
+    try {
+      const rWpSave = await fetch(`http://127.0.0.1:${p162}/api/launch-wallpaper`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: minPngDataUrl }),
+      });
+      assert.equal(rWpSave.status, 200);
+      assert.equal((await rWpSave.json()).launchWallpaper, 'custom');
+
+      const rPetSave = await fetch(`http://127.0.0.1:${p162}/api/pet-image`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'idle', dataUrl: minPngDataUrl }),
+      });
+      assert.equal(rPetSave.status, 200);
+      assert.deepEqual((await rPetSave.json()).inputPetImages, ['idle']);
+
+      const rPetBad = await fetch(`http://127.0.0.1:${p162}/api/pet-image`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'bad', dataUrl: minPngDataUrl }),
+      });
+      assert.equal(rPetBad.status, 400);
+
+      const rBcPost = await fetch(`http://127.0.0.1:${p162}/api/bubble-colors`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ convId: 'c-http', turnKey: 't-1', colorId: 'teal' }),
+      });
+      assert.equal(rBcPost.status, 200);
+      const rBcGet = await fetch(`http://127.0.0.1:${p162}/api/bubble-colors?convId=c-http`);
+      assert.equal(rBcGet.status, 200);
+      assert.deepEqual(await rBcGet.json(), { 't-1': 'teal' });
+    } finally {
+      await new Promise(resolve => srv162.close(resolve));
+    }
+
+    console.log('[PASS] agy-capsule v1.6.2 parity suite (WAL/SHM stamp, speed avg/std, timeline, bubble colors, launch panel, pets, bridge) verified');
   }
 } finally {
   rmSync(TMP_ROOT, { recursive: true, force: true });

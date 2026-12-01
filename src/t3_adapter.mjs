@@ -18,6 +18,15 @@ export const T3_DOM_SELECTORS = Object.freeze({
   topbarControls: ['[data-panel-layout-controls="true"]', '[data-workspace-titlebar-controls="true"]'],
   modelTrigger: ['button[data-chat-provider-model-picker="true"]', 'button[class*="model-trigger"]', 'button'],
   modelTriggerIcon: ['[data-chat-provider-model-picker-icon]'],
+  userMessage: ['[data-message-role="user"]'],
+  userBubble: ['[data-user-message-bubble]', '[data-message-role="user"]'],
+  assistantMessage: ['[data-message-role="assistant"]'],
+  timelineRoot: ['[data-timeline-root="true"]'],
+  timelineScroll: ['.messages-timeline-scroll'],
+  chatCanvas: ['[data-chat-canvas="true"]', '[data-workspace-area="conversation"]'],
+  timelineRow: ['[data-timeline-row-kind="message"]', '[data-timeline-row-kind="turn-fold"]'],
+  composerEditor: ['[data-testid="composer-editor"][contenteditable="true"]', '[contenteditable="true"]'],
+  newThreadButton: ['button[aria-label="New thread"]', 'button[aria-label="新建会话"]'],
 });
 
 export const T3_FIBER_PROPS = Object.freeze({
@@ -109,13 +118,16 @@ export function resolveT3SqliteTables(db) {
 
   const tables = {
     threads: `${chosenPrefix}threads`,
+    messages: `${chosenPrefix}messages`,
     runs: `${chosenPrefix}runs`,
     runAttempts: `${chosenPrefix}run_attempts`,
     providerThreads: `${chosenPrefix}provider_threads`,
     providerTurns: `${chosenPrefix}provider_turns`,
     turnItems: `${chosenPrefix}turn_items`,
   };
-  const missing = Object.values(tables).filter(name => !present.has(name));
+  const missing = T3_SQLITE_TABLE_SUFFIXES
+    .map(suffix => `${chosenPrefix}${suffix}`)
+    .filter(name => !present.has(name));
   return { prefix: chosenPrefix, schemaVersion, tables, present, missing };
 }
 

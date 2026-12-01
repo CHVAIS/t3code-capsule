@@ -16,11 +16,16 @@ import { uptime } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { buildRuntimeBundle } from './capsule_ui.mjs';
+import { buildRuntimeBundle, createNodePresentation, THEME_ACCENTS } from './capsule_ui.mjs';
+import { createBubbleColorStore } from './bubble_colors.mjs';
+import { createDesktopPet } from './desktop_pet.mjs';
 import { runDoctor } from './doctor.mjs';
+import { buildPetView, createPetImageStore, PET_STATES, petSignature } from './input_pet.mjs';
+import { buildLaunchView, createWallpaperStore, launchSignature } from './launch_panel.mjs';
 import {
   loadConfig,
   resolveAntigravityDevToolsPortFile,
+  resolveCapsuleDataDir,
   resolvePackageRoot,
   resolveT3AsarPath,
   resolveT3DevToolsPortFile,
@@ -32,24 +37,34 @@ import {
 } from './paths.mjs';
 import { createQuotaProvider, toT3HttpQuotaResponse } from './quota.mjs';
 import { readAsarPackageVersion, resolveT3SqliteTables } from './t3_adapter.mjs';
-import { getAntigravityDbHealth, inspectThread, readConversationUsage, readT3FallbackUsage } from './telemetry.mjs';
+import { getAntigravityDbHealth, inspectThread, readConversationUsage, readT3FallbackUsage, readThreadTimeline } from './telemetry.mjs';
 import { createUsageHistory } from './usage_history.mjs';
 
 const SAFE_UI_PATCH_KEYS = new Set([
-  'language', 'settingsLanguage', 'panelLayout', 'density', 'quotaIndicator', 'cacheIndicator',
-  'labelCase', 'resetFormat', 'contextLayout', 'turnLayout', 'contextMarker', 'turnMarker',
+  'language', 'settingsLanguage', 'fontFamily', 'customLatinFont', 'customCjkFont', 'customFont',
+  'panelLayout', 'density', 'panelAnimation', 'panelShadow', 'hoverModelMenu',
+  'quotaIndicator', 'cacheIndicator', 'labelCase', 'resetFormat',
+  'contextLayout', 'turnLayout', 'contextMarker', 'turnMarker',
   'showContextBreakdown', 'columnLabel', 'columnValue', 'columnPercent', 'columnOrder',
-  'highlightActiveModel', 'hideUnavailableQuota', 'showCacheInFooter', 'showCacheHitInFooter',
+  'highlightActiveModel', 'hideUnavailableQuota',
+  'showCacheInFooter', 'showCacheHitInFooter', 'cacheHitDecimal',
   'showSpeed', 'speedEffects', 'speedAnimation',
-  'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin', 'showContextWarnings',
+  'showCacheWarnings', 'cacheWarnMin', 'cacheColdMin',
+  'showContextWarnings', 'contextWarnPct', 'contextCriticalPct',
   'showRequestErrors', 'showQueueWarnings', 'queueWarnSec',
-  'autoCompactEnabled', 'autoCompactThresholdPct', 'autoCompactThresholdK', 'showRightSidebar',
-  'rightSidebarWidth', 'showSideChatCapsules', 'showWeeklyInCompact', 'showRequestMetrics', 'showTurnMetrics',
-  'showUsageActivity', 'showModelUsage', 'usageScope', 'showModelDots',
+  'autoCompactEnabled', 'autoCompactThresholdPct', 'autoCompactThresholdK',
+  'showRightSidebar', 'rightSidebarWidth', 'showSideChatCapsules', 'showTimeline', 'showWeeklyInCompact',
+  'showRequestMetrics', 'showAvgTps', 'showTurnMetrics', 'showCompactionCount', 'showConversationUsage',
+  'showUsageActivity', 'showModelUsage', 'usageScope',
+  'themeColor', 'customBubbleColorEnabled', 'showModelDots',
   'modelEffortPicker', 'hideModelTags', 'hideDefaultEffort', 'customizeModelList', 'hiddenModels', 'showEffortBar',
   'effortTheme', 'geminiTheme', 'claudeTheme', 'codexTheme',
   'orchestratorMode', 'orchestrator3dStyle', 'orchestratorIcon',
   'effortMotion', 'effortTicks', 'theme', 'motion', 'ticks',
+  'launchPanel', 'launchLayout', 'launchWallpaper',
+  'launchShowQuota', 'launchShowUsage', 'launchShowHeatmap', 'launchShowModels',
+  'launchPanelWidth', 'launchPanelHeight', 'launchImageWidth', 'launchImageFade', 'launchFocusY', 'launchGreeting',
+  'inputPet', 'inputPetKind', 'inputPetSize', 'inputPetImages', 'showDesktopPet',
 ]);
 
 export function sanitizePublicSettings(config = {}) {
@@ -75,6 +90,8 @@ class CdpPageClient {
     this.nextId = 1;
     this.lastPayload = '';
     this.lastUsageSig = '';
+    this.lastBubbleSig = '';
+    this.lastTimelineSig = '';
     this.closed = false;
   }
 
@@ -99,11 +116,11 @@ class CdpPageClient {
     ws.onclose = ws.onerror = () => this.close();
   }
 
-  call(method, params = {}) {
+  call(method, params = {}, timeoutMs = 3000) {
     if (this.closed || this.ws?.readyState !== 1) return Promise.resolve(undefined);
     const id = this.nextId++;
     return new Promise(resolve => {
-      const timer = setTimeout(() => { this.pending.delete(id); resolve(undefined); }, 3000);
+      const timer = setTimeout(() => { this.pending.delete(id); resolve(undefined); }, timeoutMs);
       this.pending.set(id, msg => { clearTimeout(timer); resolve(msg?.result); });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));
@@ -117,6 +134,11 @@ class CdpPageClient {
 
   async evalValue(expression) {
     const res = await this.call('Runtime.evaluate', { expression, returnByValue: true });
+    return res?.result?.value;
+  }
+
+  async evalAsyncValue(expression, timeoutMs = 6000) {
+    const res = await this.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
     return res?.result?.value;
   }
 
@@ -239,6 +261,10 @@ export function startHttpBridge({
   saveSettings = null,
   getUsage = null,
   getDoctor = null,
+  onLaunchWallpaper = null,
+  onPetImage = null,
+  getBubbleColors = null,
+  onBubbleColors = null,
 }) {
   if (port === null || port === undefined || port === false || port < 0) return null;
   const server = createServer(async (req, res) => {
@@ -303,6 +329,52 @@ export function startHttpBridge({
         res.end(JSON.stringify({ error: err.message || 'Usage error' }));
       }
       return;
+    }
+    if (url.pathname === '/api/launch-wallpaper' && typeof onLaunchWallpaper === 'function') {
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req, 10 * 1024 * 1024);
+          const result = await onLaunchWallpaper(body);
+          if (result?.error) res.statusCode = 400;
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: err.message || 'size' }));
+        }
+        return;
+      }
+    }
+    if (url.pathname === '/api/pet-image' && typeof onPetImage === 'function') {
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req, 4 * 1024 * 1024);
+          const result = await onPetImage(body);
+          if (result?.error) res.statusCode = 400;
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: err.message || 'size' }));
+        }
+        return;
+      }
+    }
+    if (url.pathname === '/api/bubble-colors') {
+      if (req.method === 'GET' && typeof getBubbleColors === 'function') {
+        const convId = url.searchParams.get('convId') || '';
+        res.end(JSON.stringify(getBubbleColors(convId)));
+        return;
+      }
+      if (req.method === 'POST' && typeof onBubbleColors === 'function') {
+        try {
+          const body = await readJsonBody(req, 64 * 1024);
+          const result = onBubbleColors(body);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: err.message || 'Bad request' }));
+        }
+        return;
+      }
     }
     if (url.pathname === '/api/doctor' && typeof getDoctor === 'function') {
       try {
@@ -545,6 +617,43 @@ export async function runInjector(argv = process.argv.slice(2)) {
   const autoCompact = createAutoCompactController();
   const clients = new Map();
   let activeNativeIds = [];
+  const dataDir = resolveCapsuleDataDir(rootDir);
+  const bubbleColorStore = createBubbleColorStore(join(dataDir, 'bubble-colors.json'));
+  const wallpaperStore = createWallpaperStore(dataDir);
+  const petImageStore = createPetImageStore(dataDir);
+  const presentation = createNodePresentation();
+  const desktopPetSupported = process.platform === 'win32';
+  let latestPetContext = { conversationId: '', projectId: '' };
+  const latestTurnSnapshots = new Map();
+  const rememberTurnSnapshot = (id, snap) => {
+    if (!id || !snap) return;
+    if (latestTurnSnapshots.has(id)) latestTurnSnapshots.delete(id);
+    latestTurnSnapshots.set(id, snap);
+    if (latestTurnSnapshots.size > 32) {
+      latestTurnSnapshots.delete(latestTurnSnapshots.keys().next().value);
+    }
+  };
+  let lastLaunchUsageAt = 0;
+  let launchUsageScope = '';
+  let launchUsageInFlight = false;
+  const desktopPet = desktopPetSupported
+    ? createDesktopPet({
+        getPrefs: () => config,
+        getContext: () => latestPetContext,
+        getTurn: id => latestTurnSnapshots.get(id) || inspectThread(id, userDataDir),
+        newConversation: async message => {
+          const first = [...clients.values()].find(c => !c.closed);
+          if (!first) return '';
+          return (await first.evalAsyncValue(`globalThis.__t3CapsuleDeck?.startNewChat?.(${JSON.stringify(message)})??''`)) || '';
+        },
+        openConversation: async id => {
+          const first = [...clients.values()].find(c => !c.closed);
+          if (!first) return false;
+          return Boolean(await first.evalValue(`globalThis.__t3CapsuleDeck?.openThread?.(${JSON.stringify(id)})??false`));
+        },
+        disable: () => applySettingsPatch({ showDesktopPet: false }),
+      })
+    : null;
   const usageHistory = createUsageHistory({
     getDirectories: scope => resolveUsageDirectories(userDataDir, scope),
     readRequests: readConversationUsage,
@@ -586,7 +695,12 @@ export async function runInjector(argv = process.argv.slice(2)) {
     if (config.usageScope !== prevScope) {
       lastUsageReadAt = 0;
     }
-    for (const c of clients.values()) c.lastPayload = '';
+    for (const c of clients.values()) {
+      c.lastPayload = '';
+      c.lastBubbleSig = '';
+      c.lastTimelineSig = '';
+    }
+    desktopPet?.sync();
     return config;
   }
 
@@ -764,9 +878,51 @@ export async function runInjector(argv = process.argv.slice(2)) {
         port: config.httpBridgePort,
         getStatus: () => lastSummary,
         getQuota: () => quotaProvider.peekCached(),
-        getSettings: () => config,
+        getSettings: () => sanitizePublicSettings({
+          ...config,
+          launchWallpaper: wallpaperStore.read() ? 'custom' : 'none',
+          inputPetImages: petImageStore.present(),
+        }),
         saveSettings: applySettingsPatch,
         getUsage: scope => usageHistory.read({ scope: scope || config.usageScope }),
+        onLaunchWallpaper: body => {
+          if (body?.remove) {
+            wallpaperStore.remove();
+            config = saveConfig({ launchWallpaper: 'none' }, rootDir);
+            for (const c of clients.values()) c.lastPayload = '';
+            return { ok: true, launchWallpaper: 'none' };
+          }
+          const res = wallpaperStore.save(body?.dataUrl);
+          if (res?.error) return res;
+          config = saveConfig({ launchWallpaper: 'custom' }, rootDir);
+          for (const c of clients.values()) c.lastPayload = '';
+          return { ok: true, launchWallpaper: 'custom' };
+        },
+        onPetImage: body => {
+          const st = String(body?.state || '');
+          if (!PET_STATES.includes(st)) return { error: 'state' };
+          if (body?.remove) {
+            petImageStore.remove(st);
+          } else {
+            const res = petImageStore.save(st, body?.dataUrl);
+            if (res?.error) return res;
+          }
+          const present = petImageStore.present();
+          config = saveConfig({ inputPetImages: present }, rootDir);
+          for (const c of clients.values()) c.lastPayload = '';
+          return { ok: true, inputPetImages: present };
+        },
+        getBubbleColors: convId => (convId ? bubbleColorStore.readConversation(convId) : bubbleColorStore.readAll()),
+        onBubbleColors: body => {
+          const patches = Array.isArray(body?.patches)
+            ? body.patches
+            : (body?.convId && body?.turnKey ? [{ convId: body.convId, turnKey: body.turnKey, colorId: body.colorId || '' }] : []);
+          if (patches.length) {
+            bubbleColorStore.applyPatches(patches);
+            for (const c of clients.values()) c.lastBubbleSig = '';
+          }
+          return { ok: true };
+        },
         getDoctor: async () => {
           let liveDomDiag = null;
           const firstClient = [...clients.values()].find(c => !c.closed);
@@ -824,8 +980,6 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (!activeIds.has(id) || c.closed) { c.close(); clients.delete(id); }
       }
 
-      const publicPrefs = sanitizePublicSettings(config);
-
       for (const page of pages) {
         let client = clients.get(page.id);
         if (!client) {
@@ -844,6 +998,8 @@ export async function runInjector(argv = process.argv.slice(2)) {
           if (!ok) continue;
           client.lastPayload = '';
           client.lastUsageSig = '';
+          client.lastBubbleSig = '';
+          client.lastTimelineSig = '';
           state = await client.evalValue(`globalThis.__t3CapsuleDeck?.readState()??null`);
         }
 
@@ -979,7 +1135,24 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (seenNative.length) activeNativeIds = seenNative;
 
         const freshPrefs = sanitizePublicSettings(config);
+        freshPrefs.launchWallpaper = wallpaperStore.read() ? 'custom' : 'none';
+        freshPrefs.inputPetImages = petImageStore.present();
         const primaryOut = primarySlot || Object.values(slots)[0] || null;
+        if (primaryOut) {
+          primaryOut.desktopPetSupported = desktopPetSupported;
+          primaryOut.prefs = freshPrefs;
+          if (primaryOut.threadId) rememberTurnSnapshot(primaryOut.threadId, primaryOut);
+        }
+        for (const slotEntry of Object.values(slots)) {
+          if (slotEntry) {
+            slotEntry.prefs = freshPrefs;
+            if (slotEntry.threadId) rememberTurnSnapshot(slotEntry.threadId, slotEntry);
+          }
+        }
+        latestPetContext = {
+          conversationId: primaryOut?.threadId || state.threadId || '',
+          projectId: primaryOut?.projectId || '',
+        };
         if (primaryOut && !primaryOut.health) {
           const s4 = getAntigravityDbHealth();
           if (s4) primaryOut.health = s4;
@@ -1013,6 +1186,90 @@ export async function runInjector(argv = process.argv.slice(2)) {
         }
 
         const nowMs = Date.now();
+        if (Array.isArray(state.bubbleColorSync?.patches) && state.bubbleColorSync.patches.length > 0) {
+          bubbleColorStore.applyPatches(state.bubbleColorSync.patches);
+          for (const c of clients.values()) c.lastBubbleSig = '';
+          await client.evalValue(`globalThis.__t3CapsuleDeck?.ackBubbleColorSync(${Number(state.bubbleColorSync.rev) || 0})??false`);
+        }
+
+        const convId = state.threadId || primaryOut?.threadId || '';
+        const defaultBubble = config.customBubbleColorEnabled ? (config.themeColor || 'blue') : 'none';
+        const convColors = convId ? bubbleColorStore.readConversation(convId) : {};
+        const bubbleSig = JSON.stringify([convId, convColors, defaultBubble]);
+        if (bubbleSig !== client.lastBubbleSig) {
+          const ok = await client.evalValue(
+            `globalThis.__t3CapsuleDeck?.applyBubbleColors(${JSON.stringify(convId)},${JSON.stringify(convColors)},${JSON.stringify(defaultBubble)})??false`
+          );
+          if (ok) client.lastBubbleSig = bubbleSig;
+        }
+
+        const tlEnabled = config.showTimeline !== false;
+        const tlAccent = THEME_ACCENTS[config.themeColor] || THEME_ACCENTS.blue;
+        const tlTurns = tlEnabled && convId ? readThreadTimeline(convId, userDataDir) : [];
+        const tlSig = JSON.stringify([convId, tlEnabled, tlAccent, tlTurns]);
+        if (tlSig !== client.lastTimelineSig) {
+          const ok = await client.evalValue(
+            `globalThis.__t3CapsuleDeck?.applyTimeline(${JSON.stringify(convId)},${JSON.stringify(tlTurns)},${JSON.stringify(tlEnabled)},${JSON.stringify(tlAccent)})??false`
+          );
+          if (ok) client.lastTimelineSig = tlSig;
+        }
+
+        if (config.launchPanel) {
+          const wantLpUsage = config.launchShowUsage !== false || config.launchShowHeatmap !== false || config.launchShowModels !== false;
+          if (wantLpUsage && !launchUsageInFlight && (launchUsageScope !== config.usageScope || nowMs - lastLaunchUsageAt >= 30_000)) {
+            launchUsageInFlight = true;
+            launchUsageScope = config.usageScope;
+            lastLaunchUsageAt = nowMs;
+            void usageHistory.read({ scope: config.usageScope }).catch(() => {}).finally(() => { launchUsageInFlight = false; });
+          }
+          const cachedLaunchUsage = wantLpUsage ? usageHistory.peekCached(config.usageScope) : null;
+          const lpUsage = cachedLaunchUsage?.ready ? cachedLaunchUsage : null;
+          const wp = freshPrefs.launchWallpaper === 'custom' ? wallpaperStore.read() : null;
+          const wpKey = wp?.key || '';
+          const lpView = buildLaunchView({
+            prefs: freshPrefs,
+            quotaGroups: primaryOut?.quota?.groups || [],
+            usage: lpUsage,
+            wallpaperKey: wpKey,
+            presentation,
+            now: nowMs,
+          });
+          const lpSig = launchSignature(lpView);
+          if (state.launchPanelState?.sig !== lpSig) {
+            await client.evalValue(`globalThis.__t3CapsuleDeck?.applyLaunchPanel(${JSON.stringify(lpView)},${JSON.stringify(lpSig)})??false`);
+          }
+          if (wpKey && state.launchPanelState?.wallpaperKey !== wpKey) {
+            await client.evalValue(`globalThis.__t3CapsuleDeck?.applyLaunchWallpaper(${JSON.stringify(wpKey)},${JSON.stringify(wp.dataUrl)})??false`);
+          } else if (!wpKey && state.launchPanelState?.wallpaperKey) {
+            await client.evalValue(`globalThis.__t3CapsuleDeck?.applyLaunchWallpaper('','')??false`);
+          }
+        } else if (state.launchPanelState?.sig) {
+          await client.evalValue(`globalThis.__t3CapsuleDeck?.applyLaunchPanel(null,'')??false`);
+        }
+
+        if (config.inputPet) {
+          const imgMeta = {};
+          const imgUrls = {};
+          if (config.inputPetKind === 'custom') {
+            for (const st of PET_STATES) {
+              const pic = petImageStore.read(st);
+              if (pic) {
+                imgMeta[st] = { key: pic.key };
+                imgUrls[st] = pic.dataUrl;
+              }
+            }
+          }
+          const petView = buildPetView({ prefs: freshPrefs, presentation, images: imgMeta });
+          const petSig = petSignature(petView);
+          if (state.inputPetState?.sig !== petSig) {
+            await client.evalValue(
+              `globalThis.__t3CapsuleDeck?.applyInputPet(${JSON.stringify(petView)},${JSON.stringify(imgUrls)},${JSON.stringify(petSig)})??false`
+            );
+          }
+        } else if (state.inputPetState?.sig) {
+          await client.evalValue(`globalThis.__t3CapsuleDeck?.applyInputPet(null,{},'')??false`);
+        }
+
         const usageEnabled = config.showUsageActivity !== false || config.showModelUsage !== false;
         const needUsageRefresh = usageEnabled && Boolean(state.wantUsage) && (
           lastUsageScope !== config.usageScope ||
@@ -1037,6 +1294,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
         }
       }
+      desktopPet?.sync();
     } catch (err) {
       // Never let one bad tick (SQLite busy at boot, CDP hiccup, etc.) become an
       // unhandled rejection that silently kills the hidden autostart process.
@@ -1048,12 +1306,15 @@ export async function runInjector(argv = process.argv.slice(2)) {
   }
 
   const timer = setInterval(tick, Math.max(400, Number(config.pollIntervalMs) || 1000));
+  const petTimer = desktopPet ? setInterval(() => desktopPet.sync(), 1500) : null;
   void tick();
 
   async function shutdown(reason) {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
+    if (petTimer) clearInterval(petTimer);
+    desktopPet?.stop();
     for (const c of clients.values()) {
       try { await c.evalValue(`globalThis.__t3CapsuleDeck?.dispose?.()`); } catch {}
       c.close();

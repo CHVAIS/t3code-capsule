@@ -9,8 +9,21 @@ import { createUpstreamEffort } from './effort_upstream.mjs';
 import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { T3_DOM_SELECTORS, T3_DRAFT_STORE_MATCHERS, T3_FIBER_PROPS, buildNativeModelBubbleCss } from './t3_adapter.mjs';
 import { createTurnPresentation } from './turn_ui.mjs';
+import { BUBBLE_COLOR_CSS, BUBBLE_COLOR_PRESETS, createBubbleColorRuntime } from './bubble_colors.mjs';
+import { TIMELINE_CSS, createTimelineRuntime } from './conversation_timeline.mjs';
+import { LAUNCH_PANEL_CSS, createLaunchPanelRuntime } from './launch_panel.mjs';
+import { INPUT_PET_CSS, PET_SPRITE_SVG, createInputPetRuntime } from './input_pet.mjs';
 
-export const UI_VERSION = 21;
+export const UI_VERSION = 22;
+
+export const THEME_ACCENTS = Object.freeze({
+  blue: '#3b82f6',
+  green: '#22c55e',
+  amber: '#f59e0b',
+  rose: '#ef4444',
+  violet: '#a855f7',
+  teal: '#14b8a6',
+});
 
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_ROUTE_SEGMENTS = new Set([
@@ -96,6 +109,19 @@ export function buildPresentationCode() {
         queueLiveNow: 'Estimated current wait: {sec}s.',
         queueDiagnostic: 'Slow waits this turn: {list} (threshold {sec}s)',
         resetDay: 'd', resetHour: 'h', resetMin: 'm',
+        cacheHitDecimal: '1 decimal', cacheMissSuffix: ' ({n} miss)', compactionPrefix: '{n} comp · ',
+        avgSpeedLabel: 'Session avg',
+        avgSpeedTip: 'Weighted average output speed across measured requests in this session (± standard deviation).',
+        convUsageLabel: 'This chat', convUsageRequests: '{n} reqs',
+        usageUncached: 'Uncached', usageCacheRead: 'Cache read', usageOutput: 'Output',
+        lpFiveHours: '5h', lpWeekly: 'Week', lpResetsIn: 'resets in {t}',
+        lpToday: 'Today', lpWeek: 'This week', lpCache: 'Cache',
+        lpWeeks: 'Last {n} weeks', lpActive: '{d} active days',
+        lpPaceAhead: '{n}% more left than an even pace', lpPaceBehind: '{n}% less left than an even pace',
+        lpModels: 'Model share', lpPeriodWeek: 'Week', lpPeriodMonth: 'Month', lpPeriodAll: 'All',
+        lpOtherModels: 'Other', lpNoUsage: 'No usage yet',
+        pet_idle: 'Here with you', pet_running: 'Working on it…', pet_done: 'All done!',
+        pet_failed: 'Something went wrong…', pet_sleeping: 'Asleep zzz',
       },
       'zh-CN': {
         cache: '缓存', used: '已用', turn0: '首轮', read: '读取', think: '思考', write: '写入',
@@ -127,6 +153,19 @@ export function buildPresentationCode() {
         queueLiveNow: '当前已等待约 {sec} 秒。',
         queueDiagnostic: '本轮达阈等待：{list}（阈值 {sec}s）',
         resetDay: '天', resetHour: '小时', resetMin: '分',
+        cacheHitDecimal: '保留一位小数', cacheMissSuffix: ' ({n} 未命中)', compactionPrefix: '{n} 压 · ',
+        avgSpeedLabel: '全对话平均',
+        avgSpeedTip: '本对话所有已测请求的加权平均生成速度（± 标准差）。',
+        convUsageLabel: '全对话累计', convUsageRequests: '{n} 次',
+        usageUncached: '非缓存输入', usageCacheRead: '缓存输入', usageOutput: '输出',
+        lpFiveHours: '5h', lpWeekly: '本周', lpResetsIn: '{t} 后重置',
+        lpToday: '今日', lpWeek: '本周', lpCache: '缓存',
+        lpWeeks: '近 {n} 周', lpActive: '活跃 {d} 天',
+        lpPaceAhead: '比平均进度多剩 {n}%', lpPaceBehind: '比平均进度少剩 {n}%',
+        lpModels: '模型占比', lpPeriodWeek: '本周', lpPeriodMonth: '本月', lpPeriodAll: '累计',
+        lpOtherModels: '其他', lpNoUsage: '暂无记录',
+        pet_idle: '在这儿陪你', pet_running: '正在努力…', pet_done: '完成啦！',
+        pet_failed: '出错了…', pet_sleeping: '睡着了 zzz',
       },
       'zh-TW': {
         cache: '快取', used: '已用', turn0: '首輪', read: '讀取', think: '思考', write: '寫入',
@@ -158,6 +197,19 @@ export function buildPresentationCode() {
         queueLiveNow: '目前已等待約 {sec} 秒。',
         queueDiagnostic: '本輪達閾等待：{list}（閾值 {sec}s）',
         resetDay: '天', resetHour: '小時', resetMin: '分',
+        cacheHitDecimal: '保留一位小數', cacheMissSuffix: ' ({n} 未命中)', compactionPrefix: '{n} 壓 · ',
+        avgSpeedLabel: '全對話平均',
+        avgSpeedTip: '本對話所有已測請求的加權平均產生速度（± 標準差）。',
+        convUsageLabel: '全對話累計', convUsageRequests: '{n} 次',
+        usageUncached: '非快取輸入', usageCacheRead: '快取輸入', usageOutput: '輸出',
+        lpFiveHours: '5h', lpWeekly: '本週', lpResetsIn: '{t} 後重設',
+        lpToday: '今日', lpWeek: '本週', lpCache: '快取',
+        lpWeeks: '近 {n} 週', lpActive: '活躍 {d} 天',
+        lpPaceAhead: '比平均進度多剩 {n}%', lpPaceBehind: '比平均進度少剩 {n}%',
+        lpModels: '模型佔比', lpPeriodWeek: '本週', lpPeriodMonth: '本月', lpPeriodAll: '累計',
+        lpOtherModels: '其他', lpNoUsage: '尚無記錄',
+        pet_idle: '在這兒陪你', pet_running: '正在努力…', pet_done: '完成啦！',
+        pet_failed: '出錯了…', pet_sleeping: '睡著了 zzz',
       },
     };
 
@@ -311,13 +363,16 @@ export function buildPresentationCode() {
         ? (hasMax && ctx > 0 ? (t.compactedNextTurn + ' · ' + t.compactedWas + ' ' + usedPct) : t.compactedNextTurn)
         : usedFrac;
 
+      const cfgWarnPct = Number.isInteger(Number(prefs.contextWarnPct)) ? Math.max(1, Math.min(98, Number(prefs.contextWarnPct))) : 75;
+      const cfgCritPct = Number.isInteger(Number(prefs.contextCriticalPct)) ? Math.max(2, Math.min(99, Number(prefs.contextCriticalPct))) : 90;
       const acPctLimit = Math.max(50, Math.min(95, Number(prefs.autoCompactThresholdPct) || 85));
       const acK = Math.max(0, Number(prefs.autoCompactThresholdK) || 0);
       const acKPct = acK > 0 && hasMax ? Math.max(1, Math.round((acK * 1000 / maxCtx) * 100)) : 0;
+      const autoErrPct = acKPct > 0 ? Math.min(acPctLimit, acKPct) : acPctLimit;
       const errPct = prefs.autoCompactEnabled !== false
-        ? (acKPct > 0 ? Math.min(acPctLimit, acKPct) : acPctLimit)
-        : 90;
-      const warnPct = Math.max(1, Math.min(errPct - 5, 75));
+        ? Math.min(cfgCritPct, autoErrPct)
+        : cfgCritPct;
+      const warnPct = Math.max(1, Math.min(errPct - 1, cfgWarnPct));
       const contextTone = isCompactedPending ? 'compacted'
         : compactState === 'compacting' ? 'compacting'
         : prefs.showContextWarnings === false ? ''
@@ -326,9 +381,20 @@ export function buildPresentationCode() {
         : usedPctNum >= errPct ? 'error'
         : usedPctNum >= warnPct ? 'warning' : '';
 
+      const rawCompCount = Number(data.compactionCount) || 0;
+      const compactionPrefix = prefs.showCompactionCount === true && rawCompCount > 0 && !isCompactedPending
+        ? String(t.compactionPrefix || '{n} comp · ').replace('{n}', String(rawCompCount))
+        : '';
+
       const hasCacheData = ctx > 0 && !isCompactedPending;
-      const cacheHitPct = hasCacheData ? Math.round((cachedIn / ctx) * 100) : 0;
-      const cacheHitText = hasCacheData ? (cacheHitPct + '%') : '--%';
+      const cacheHitRaw = hasCacheData ? (cachedIn / ctx) * 100 : 0;
+      const cacheHitPct = Math.round(cacheHitRaw);
+      const cacheHitPctStr = prefs.cacheHitDecimal === true ? cacheHitRaw.toFixed(1) : String(cacheHitPct);
+      const cacheHitText = hasCacheData ? (cacheHitPctStr + '%') : '--%';
+      const cacheMissCount = Number(data.cacheMissCount) || 0;
+      const cacheMissSuffix = hasCacheData && cacheMissCount > 0
+        ? String(t.cacheMissSuffix || ' ({n} miss)').replace('{n}', String(cacheMissCount))
+        : '';
       const warnSec = Math.max(1, Number(prefs.cacheWarnMin || 3)) * 60;
       const coldSec = Math.max(warnSec + 60, Number(prefs.cacheColdMin || 4) * 60);
       const lastMs = Number(data.lastStepEpochMs) || 0;
@@ -358,6 +424,30 @@ export function buildPresentationCode() {
       const speedTier = !hasTps || !withinHold ? 'idle' : gen.tps >= 25 ? 'green' : gen.tps >= 10 ? 'yellow' : 'red';
       const sec = n => (Number.isFinite(n) ? n.toFixed(1) + 's' : '—');
       const timingVal = gen.ttft != null && gen.duration != null ? sec(gen.ttft) + '–' + sec(gen.duration) : sec(gen.ttft);
+
+      const avgTpsRaw = Number(data.avgTps);
+      const stdTpsRaw = Number(data.tpsStdDev);
+      const measuredReqs = Number(data.measuredSpeedRequests) || 0;
+      const hasAvgTps = Boolean(prefs.showRequestMetrics !== false && prefs.showAvgTps === true && Number.isFinite(avgTpsRaw) && avgTpsRaw > 0);
+      const avgSpeedText = hasAvgTps
+        ? (Number.isFinite(stdTpsRaw) && measuredReqs >= 2
+            ? (avgTpsRaw.toFixed(1) + ' ± ' + stdTpsRaw.toFixed(1) + ' ' + t.speedUnit)
+            : (avgTpsRaw.toFixed(1) + ' ' + t.speedUnit))
+        : ('— ' + t.speedUnit);
+
+      const cu = data.conversationUsage;
+      const hasConversationUsage = Boolean(prefs.showConversationUsage === true && cu && Number(cu.total) > 0 && Number(cu.requests) > 0);
+      const cuBarTotal = hasConversationUsage ? ((cu.cacheRead || 0) + (cu.uncached || 0) + (cu.output || 0) || 1) : 1;
+      const convUsage = hasConversationUsage ? {
+        total: fmtTokens(cu.total),
+        requestsText: '(' + String(t.convUsageRequests || '{n} reqs').replace('{n}', String(cu.requests)) + ')',
+        uncached: fmtTokens(cu.uncached),
+        cacheRead: fmtTokens(cu.cacheRead),
+        output: fmtTokens(cu.output),
+        cacheReadW: ((cu.cacheRead || 0) / cuBarTotal * 100).toFixed(2) + '%',
+        uncachedW: ((cu.uncached || 0) / cuBarTotal * 100).toFixed(2) + '%',
+        outputW: ((cu.output || 0) / cuBarTotal * 100).toFixed(2) + '%',
+      } : null;
 
       const q = data.quota || {};
       let groups = Array.isArray(q.groups) ? q.groups : [];
@@ -404,7 +494,7 @@ export function buildPresentationCode() {
         readPct: pctOf(read),
         thinkPct: pctOf(think),
         writePct: pctOf(write),
-        cacheHitPct, cacheHitText, cacheStatus, idleSec,
+        cacheHitPct, cacheHitText, cacheMissCount, cacheMissSuffix, compactionPrefix, cacheStatus, idleSec,
         cacheIndicator: ['icon', 'ring', 'bar'].includes(prefs.cacheIndicator) ? prefs.cacheIndicator : 'icon',
         cacheProgressPct: cacheProgressPct + '%',
         cacheProgressFrac: cacheProgressPct / 100,
@@ -415,6 +505,8 @@ export function buildPresentationCode() {
         speedVal, speedTier,
         speedMotion: data.isRunning ? 'active' : (hasTps && withinHold ? 'recent' : 'idle'),
         timingVal, hasRequestMetrics: gen.requestIndex != null && prefs.showRequestMetrics !== false,
+        hasAvgTps, avgSpeedText,
+        hasConversationUsage, convUsage,
         hasTurnMetrics: Boolean(turnView && prefs.showTurnMetrics === true),
         turnView,
         pill5h, pillWk, tone5h, toneWk, quotaStaleFlag: Boolean(q.stale),
@@ -432,16 +524,85 @@ export function buildPresentationCode() {
       };
     }
 
-    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, formatLabel, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, alertView, turnPres, computeView };
+    const THEME_ACCENTS = {
+      blue: '#3b82f6',
+      green: '#22c55e',
+      amber: '#f59e0b',
+      rose: '#ef4444',
+      violet: '#a855f7',
+      teal: '#14b8a6',
+    };
+
+    const FONT_STACKS = {
+      sourceHan: '"Noto Sans SC", "Source Han Sans CN", "思源黑体 CN", "Source Han Sans SC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+      googleSans: '"Google Sans Flex", "Google Sans", "Noto Sans SC", "Source Han Sans CN", "思源黑体 CN", "Source Han Sans SC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+      system: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", Roboto, "Helvetica Neue", Arial, sans-serif',
+    };
+    const GENERIC_FONTS = new Set(['sans-serif', 'serif', 'monospace', 'system-ui', 'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'cursive', 'fantasy']);
+    function parseFontList(raw) {
+      return String(raw || '')
+        .replace(/[;{}\\\\r\\\\n]/g, '')
+        .split(',')
+        .map(part => part.trim().replace(/^['"]+|['"]+$/g, '').replace(/["\\\\\\\\]/g, '').trim())
+        .filter(Boolean)
+        .map(name => GENERIC_FONTS.has(name.toLowerCase()) ? name.toLowerCase() : '"' + name + '"');
+    }
+    function resolveFontStack(prefs = {}) {
+      if (prefs.fontFamily === 'custom') {
+        const latin = parseFontList(prefs.customLatinFont || (!prefs.customCjkFont ? prefs.customFont : ''));
+        const cjk = parseFontList(prefs.customCjkFont);
+        if (latin.length && cjk.length) return [...latin, ...cjk, FONT_STACKS.system].join(', ');
+        if (latin.length) return [...latin, FONT_STACKS.sourceHan].join(', ');
+        if (cjk.length) return [...cjk, FONT_STACKS.system].join(', ');
+        return FONT_STACKS.sourceHan;
+      }
+      return FONT_STACKS[prefs.fontFamily] || FONT_STACKS.sourceHan;
+    }
+
+    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, formatLabel, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, alertView, turnPres, computeView, resolveFontStack, THEME_ACCENTS };
   })();`;
 }
 
+let cachedNodePresentation = null;
+export function createNodePresentation() {
+  if (cachedNodePresentation) return cachedNodePresentation;
+  const sandbox = {};
+  new Function('globalThis', buildPresentationCode())(sandbox);
+  const ui = sandbox.__t3CapsuleUI;
+  cachedNodePresentation = {
+    dictionaries: ui.DICT,
+    formatGroupTitle: ui.formatGroupTitle,
+    formatReset: (isoStr, prefs = {}, now = Date.now()) => {
+      const t = ui.DICT[prefs.language] || ui.DICT.en;
+      return ui.fmtReset(isoStr, t, now, prefs);
+    },
+    formatTokens: ui.fmtTokens,
+    escapeHtml: ui.escapeHtml,
+  };
+  return cachedNodePresentation;
+}
+
 export const CAPSULE_CSS = `
-  :host { display: inline-flex; align-items: center; flex-shrink: 0; max-width: 100%; }
+  :host {
+    display: inline-flex; align-items: center; flex-shrink: 0; max-width: 100%;
+    --dk-pop-shadow: 0 1px 0 color-mix(in srgb, var(--foreground, #fff) 8%, transparent) inset, 0 16px 36px -10px rgba(0, 0, 0, 0.28), 0 3px 10px -2px rgba(0, 0, 0, 0.16);
+    --dk-pop-anim: dk-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  :host([data-panel-shadow="none"]) { --dk-pop-shadow: none; }
+  :host([data-panel-shadow="subtle"]) { --dk-pop-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06); }
+  :host([data-panel-animation="slow"]) { --dk-pop-anim: dk-pop-in 0.30s cubic-bezier(0.16, 1, 0.3, 1); }
+  :host([data-panel-animation="none"]) { --dk-pop-anim: none; }
+  @keyframes dk-pop-in {
+    from { opacity: 0; transform: translate3d(0, 6px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :host { --dk-pop-anim: none; }
+  }
   #t3-capsule-strip {
     display: inline-flex; align-items: center; flex-shrink: 0; gap: 2px;
     font-size: 12.5px; line-height: 1; user-select: none; position: relative;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    font-family: var(--agy-font-family, "Noto Sans SC", "Source Han Sans CN", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif);
     color: var(--muted-foreground, #71717a);
     --dk-row-gap: 4px; --dk-pop-pad: 9px 11px;
   }
@@ -513,11 +674,15 @@ export const CAPSULE_CSS = `
     background: var(--card, #ffffff); color: var(--muted-foreground, #71717a);
     border: 1px solid var(--border, rgba(128, 128, 128, 0.22));
     border-radius: 10px; padding: var(--dk-pop-pad, 9px 11px); z-index: 999999; font-size: 13px; line-height: 1.35;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--dk-pop-shadow);
     backdrop-filter: blur(20px); pointer-events: none; box-sizing: border-box;
+    will-change: transform, opacity;
   }
   .dk-pop[popover] { position: fixed; inset: auto; margin: 0; }
   .dk-pop[popover]:not(:popover-open) { display: none; }
+  .dk-pop[popover]:popover-open, .dk-grp:hover .dk-pop, .dk-grp[data-pinned="true"] .dk-pop {
+    animation: var(--dk-pop-anim);
+  }
   .dk-grp:hover .dk-pop, .dk-grp[data-pinned="true"] .dk-pop { display: block; }
   .dk-grp[data-pinned="true"] .dk-pop { pointer-events: auto; }
   .dk-ctx-pop { width: 244px; }
@@ -568,6 +733,27 @@ export const CAPSULE_CSS = `
   }
   .dk-gen-row[hidden] { display: none; }
   .dk-gen-speed { font-weight: 500; color: var(--foreground, #18181b); }
+  .dk-avg-row {
+    margin-top: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+    font-size: 11.5px; opacity: 0.85; font-variant-numeric: tabular-nums;
+  }
+  .dk-avg-row[hidden] { display: none; }
+  .dk-conv-usage {
+    margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+    display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .dk-conv-usage[hidden] { display: none; }
+  .dk-conv-usage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .dk-conv-usage-reqs { opacity: 0.72; }
+  .dk-conv-usage-total { font-weight: 500; color: var(--foreground, #18181b); }
+  .dk-conv-usage-bar {
+    width: 100%; height: 4px; border-radius: 999px; background: rgba(142, 142, 147, 0.22);
+    display: flex; gap: 1px; overflow: hidden;
+  }
+  .dk-cu-seg { height: 100%; display: block; }
+  .dk-cu-read { background: #388bfd; }
+  .dk-cu-uncached { background: #d4940a; }
+  .dk-cu-out { background: #e86a24; }
   .dk-quota-pop { min-width: 210px; width: max-content; max-width: 300px; }
   .dk-q-group + .dk-q-group { margin-top: 9px; }
   .dk-q-title {
@@ -664,6 +850,21 @@ export const STRIP_HTML = `
       <div class="dk-gen-row" data-el="genRow" hidden>
         <span data-k="genTiming">TTFT —</span>
         <span class="dk-gen-speed" data-k="genSpeed">— tok/s</span>
+      </div>
+      <div class="dk-avg-row" data-el="avgRow" hidden>
+        <span data-i18n="avgSpeedLabel">Session avg</span>
+        <span class="dk-gen-speed" data-k="avgSpeed">— tok/s</span>
+      </div>
+      <div class="dk-conv-usage" data-el="convUsageBlock" hidden>
+        <div class="dk-conv-usage-head">
+          <span><span data-i18n="convUsageLabel">This chat</span> <span class="dk-conv-usage-reqs" data-k="convReqs"></span></span>
+          <span class="dk-conv-usage-total" data-k="convTotal">—</span>
+        </div>
+        <div class="dk-conv-usage-bar" aria-hidden="true">
+          <span class="dk-cu-seg dk-cu-read" data-el="cuRead"></span>
+          <span class="dk-cu-seg dk-cu-uncached" data-el="cuUncached"></span>
+          <span class="dk-cu-seg dk-cu-out" data-el="cuOut"></span>
+        </div>
       </div>
     </div>
   </div>
@@ -1289,12 +1490,15 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       const prefs = payload?.prefs || currentPrefs || {};
       strip.dataset.density = prefs.density || 'compact';
       strip.dataset.panelLayout = prefs.panelLayout || 'natural';
+      host.dataset.panelShadow = prefs.panelShadow || 'rich';
+      host.dataset.panelAnimation = prefs.panelAnimation || 'fast';
+      const ui = globalThis.__t3CapsuleUI;
+      strip.style.setProperty('--agy-font-family', ui.resolveFontStack(prefs));
       if (!payload) return;
       strip._lastPayload = payload;
       strip._lastCompactTier = compactTier;
       strip._lastTargetMeta = targetMeta;
 
-      const ui = globalThis.__t3CapsuleUI;
       const v = ui.computeView(payload);
       strip.dataset.contextTone = v.contextTone;
 
@@ -1305,10 +1509,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       setText('[data-k="pillCtx"]', compactTier === '2' && v.compactState === 'compacting' ? v.t.compacting : v.pillCtxText);
       setText('[data-k="pillCacheVal"]', v.pillCacheVal);
       setText('[data-k="pillSpeed"]', v.speedVal);
-      setText('[data-k="valCacheHit"]', v.cacheHitText);
+      setText('[data-k="valCacheHit"]', v.cacheHitText + (v.cacheMissSuffix || ''));
       setText('[data-k="cacheAge"]', v.cacheCountdown);
       setText('[data-k="usedPct"]', v.summaryPctText);
-      setText('[data-k="usedFrac"]', v.summaryFracText);
+      setText('[data-k="usedFrac"]', (v.compactionPrefix || '') + v.summaryFracText);
       setText('[data-k="turn0K"]', v.turn0K);
       setText('[data-k="readK"]', v.readK);
       setText('[data-k="thinkK"]', v.thinkK);
@@ -1417,6 +1621,30 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
       const genRow = strip.querySelector('[data-el="genRow"]');
       if (genRow) genRow.hidden = !v.hasRequestMetrics;
+      const avgRow = strip.querySelector('[data-el="avgRow"]');
+      if (avgRow) {
+        avgRow.hidden = !v.hasAvgTps;
+        if (v.hasAvgTps) {
+          avgRow.title = v.t.avgSpeedTip || '';
+          setText('[data-k="avgSpeed"]', v.avgSpeedText);
+        }
+      }
+      const cuBlock = strip.querySelector('[data-el="convUsageBlock"]');
+      if (cuBlock) {
+        cuBlock.hidden = !v.hasConversationUsage;
+        if (v.hasConversationUsage && v.convUsage) {
+          setText('[data-k="convReqs"]', v.convUsage.requestsText);
+          setText('[data-k="convTotal"]', v.convUsage.total);
+          setW('[data-el="cuRead"]', v.convUsage.cacheReadW);
+          setW('[data-el="cuUncached"]', v.convUsage.uncachedW);
+          setW('[data-el="cuOut"]', v.convUsage.outputW);
+          cuBlock.title = [
+            v.t.usageCacheRead + ': ' + v.convUsage.cacheRead,
+            v.t.usageUncached + ': ' + v.convUsage.uncached,
+            v.t.usageOutput + ': ' + v.convUsage.output,
+          ].join('\\n');
+        }
+      }
 
       const grpQuota = strip.querySelector('[data-el="grpQuota"]');
       if (grpQuota) grpQuota.dataset.stale = v.quotaStaleFlag ? 'true' : 'false';
@@ -1654,7 +1882,12 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
     function mountAndRenderBottom(payloadMap) {
       const composers = findComposers();
-      if (!composers.length) { unmountBottomHosts(); return false; }
+      if (!composers.length) {
+        unmountBottomHosts();
+        try { launchPanelRuntime?.sync?.([]); } catch {}
+        try { inputPetRuntime?.sync?.(null); } catch {}
+        return false;
+      }
 
       const activeSlots = new Set(composers.map(c => c.slotId));
       for (const slotId of [...hostsBySlot.keys()]) {
@@ -1668,7 +1901,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         }
       }
 
-      const primarySlotId = (composers.find(c => !c.isSidePane) || composers[0]).slotId;
+      const primaryTarget = composers.find(c => !c.isSidePane) || composers[0];
+      const primarySlotId = primaryTarget.slotId;
+      let primarySlotData = null;
       for (const target of composers) {
         const { slotId, controls, mode, shellWidth } = target;
         let host = hostsBySlot.get(slotId);
@@ -1703,8 +1938,18 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         const slotData = payloadMap?.slots
           ? (payloadMap.slots[slotId] || (target.threadId && payloadMap.byThread?.[target.threadId]) || null)
           : payloadMap;
+        if (slotId === primarySlotId) primarySlotData = slotData;
         renderHostPayload(host, slotData, compactTier, target);
       }
+      try {
+        launchPanelRuntime?.sync?.(composers.map(c => ({ shell: c.shell, footer: c.footer, side: c.isSidePane })));
+      } catch {}
+      try {
+        const petEntry = primaryTarget
+          ? { shell: primaryTarget.shell, footer: primaryTarget.footer, threadId: primaryTarget.threadId || primarySlotData?.threadId || '', data: primarySlotData }
+          : null;
+        inputPetRuntime?.sync?.(petEntry);
+      } catch {}
       return true;
     }
 
@@ -2100,6 +2345,12 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
     globalThis.__t3CapsuleDeck?.dispose?.();
 
+    const resolveActiveConvId = () => extractRouteThreadId() || latestPayload?.primary?.threadId || '';
+    const bubbleColorsRuntime = (${createBubbleColorRuntime.toString()})(${JSON.stringify(BUBBLE_COLOR_PRESETS)}, ${JSON.stringify(BUBBLE_COLOR_CSS)}, resolveActiveConvId);
+    const timelineRuntime = (${createTimelineRuntime.toString()})(${JSON.stringify(TIMELINE_CSS)}, resolveActiveConvId);
+    const launchPanelRuntime = (${createLaunchPanelRuntime.toString()})(${JSON.stringify(LAUNCH_PANEL_CSS)}, () => findComposers().map(c => ({ shell: c.shell, footer: c.footer, side: c.isSidePane })));
+    const inputPetRuntime = (${createInputPetRuntime.toString()})(${JSON.stringify(INPUT_PET_CSS)}, ${JSON.stringify(PET_SPRITE_SVG)});
+
     function isHostMountedCorrectly(t, h) {
       if (!t || !h || !h.isConnected) return false;
       return t.mode === 'resting'
@@ -2172,7 +2423,16 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       }), delay);
     };
 
-    const obs = new MutationObserver(scheduleCheckLayout);
+    const SELF_OVERLAY_SEL = '.agy-turn-color-btn, .agy-turn-color-pop, .agy-turn-pill-tip, [data-agy-timeline], .agy-tl-tip, [data-agy-launch-panel], [data-agy-input-pet]';
+    const obs = new MutationObserver((mutations) => {
+      if (mutations && mutations.length > 0 && mutations.every(m => {
+        if (m.target?.closest?.(SELF_OVERLAY_SEL)) return true;
+        if (m.type !== 'childList') return false;
+        const changed = [...(m.addedNodes || []), ...(m.removedNodes || [])];
+        return changed.length > 0 && changed.every(n => n?.nodeType === 1 && (n.matches?.(SELF_OVERLAY_SEL) || n.closest?.(SELF_OVERLAY_SEL)));
+      })) return;
+      scheduleCheckLayout();
+    });
     window.addEventListener('resize', scheduleCheckLayout);
     const startObserving = () => {
       if (!document.body) return false;
@@ -2223,6 +2483,14 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           nativeLimits: primary?.nativeLimits || null,
           canCompact: Boolean(primary?.canCompact),
           isSendBusy: Boolean(primary?.isSendBusy),
+          bubbleColorSync: (() => { try { return bubbleColorsRuntime.readPendingPatches(); } catch { return null; } })(),
+          launchPanelState: (() => { try { return launchPanelRuntime.state(); } catch { return null; } })(),
+          inputPetState: (() => { try { return inputPetRuntime.state(); } catch { return null; } })(),
+          isEmptyCanvas: Boolean(primary && !primary.isSidePane && (() => {
+            const canvas = primary.shell?.closest?.('[data-chat-canvas="true"]');
+            const conv = canvas?.querySelector?.('[data-workspace-area="conversation"]');
+            return !conv || !conv.querySelector('[data-timeline-row-kind="message"], [data-timeline-row-kind="turn-fold"], [data-message-role="user"], [data-message-role="assistant"]');
+          })()),
           composers: composers.map(c => ({
             slotId: c.slotId,
             isSidePane: c.isSidePane,
@@ -2279,6 +2547,66 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         latestUsage = usage;
         sidebarInstance?.updateUsage(usage);
         return true;
+      },
+      ackBubbleColorSync(rev) {
+        try { bubbleColorsRuntime.ackPendingPatches(rev); } catch {}
+        return true;
+      },
+      applyBubbleColors(convId, colorObj, defaultColor) {
+        try { bubbleColorsRuntime.applyServerColors(convId, colorObj, defaultColor); } catch {}
+        return true;
+      },
+      applyTimeline(convId, turns, nextEnabled, accentHex) {
+        try { timelineRuntime.applyServerTimeline(convId, turns, nextEnabled, accentHex); } catch {}
+        return true;
+      },
+      applyLaunchPanel(view, nextSig) {
+        try { return launchPanelRuntime.apply(view, nextSig); } catch { return false; }
+      },
+      applyLaunchWallpaper(key, url) {
+        try { return launchPanelRuntime.applyWallpaper(key, url); } catch { return false; }
+      },
+      applyInputPet(view, nextImages, nextSig) {
+        try { return inputPetRuntime.apply(view, nextImages, nextSig); } catch { return false; }
+      },
+      openThread(threadId) {
+        if (!threadId) return false;
+        try {
+          const row = [...document.querySelectorAll('a[href], [role="link"], button')].find(el => (el.getAttribute('href') || '').includes(threadId));
+          if (row) { row.click(); return true; }
+          location.hash = '#/' + threadId;
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      async startNewChat(message) {
+        const text = String(message || '').trim();
+        if (!text) return '';
+        try {
+          const newBtn = qFirst(document, ADAPTER.selectors.newThreadButton);
+          if (newBtn) newBtn.click();
+          await new Promise(r => setTimeout(r, 150));
+          const ed = qFirst(document, ADAPTER.selectors.composerEditor);
+          if (!ed) return '';
+          ed.focus();
+          document.execCommand?.('selectAll', false, null);
+          document.execCommand?.('insertText', false, text);
+          await new Promise(r => setTimeout(r, 120));
+          const shell = ed.closest('[data-slot="composer-shell"], form[data-chat-composer-form="true"]');
+          const sendBtn = shell?.querySelector('button[type="submit"], button[aria-label*="Send" i], button[aria-label*="发送"]');
+          if (sendBtn && !sendBtn.disabled) sendBtn.click();
+          else ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          const deadline = Date.now() + 2500;
+          while (Date.now() < deadline) {
+            const tid = extractRouteThreadId();
+            if (tid) return tid;
+            await new Promise(r => setTimeout(r, 100));
+          }
+          return extractRouteThreadId() || '';
+        } catch {
+          return '';
+        }
       },
       openRightPanel,
       closeRightPanel,
@@ -2386,6 +2714,10 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (pauseTimer) clearTimeout(pauseTimer);
         window.removeEventListener('resize', scheduleCheckLayout);
         unmountAll();
+        try { bubbleColorsRuntime?.dispose?.(); } catch {}
+        try { timelineRuntime?.dispose?.(); } catch {}
+        try { launchPanelRuntime?.dispose?.(); } catch {}
+        try { inputPetRuntime?.dispose?.(); } catch {}
         cachedDraftStoreActions = null;
         document.getElementById('t3-capsule-native-layout')?.remove();
         if (window.__t3CapsuleCommitFx) delete window.__t3CapsuleCommitFx;
