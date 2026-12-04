@@ -321,11 +321,45 @@ export const SIDEBAR_CSS = `
   .usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .usage-foot > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .usage-legend { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; }
-  .usage-nav { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted-foreground, #71717a); }
-  .usage-nav button { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
-  .usage-nav button:hover:enabled { color: var(--foreground, #18181b); background: color-mix(in srgb, var(--foreground, #18181b) 8%, transparent); }
-  .usage-nav button:disabled { opacity: .35; cursor: default; }
-  .usage-range { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .usage-nav { display: flex; align-items: center; gap: 4px; min-height: 20px; font-size: 11.5px; color: var(--muted-foreground, #71717a); }
+  .usage-nav button[data-usage-shift] { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+  .usage-nav button[data-usage-shift]:hover:enabled { color: var(--foreground, #18181b); background: color-mix(in srgb, var(--foreground, #18181b) 8%, transparent); }
+  .usage-nav button[data-usage-shift]:disabled { opacity: .35; cursor: default; }
+  .usage-nav button[data-usage-shift]:focus-visible { outline: 2px solid #388bfd; outline-offset: 1px; }
+  .usage-range { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; height: 20px; padding: 0 5px; font-size: 11.5px; line-height: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.usage-range { gap: 3px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; transition: background .1s ease, color .1s ease; }
+  button.usage-range:hover, button.usage-range[aria-expanded="true"] { color: var(--foreground, #18181b); background: color-mix(in srgb, var(--foreground, #18181b) 8%, transparent); }
+  button.usage-range:focus-visible { outline: 2px solid #388bfd; outline-offset: 1px; }
+  .usage-range-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .usage-range-caret { flex: none; font-size: 9px; opacity: .7; transition: transform .14s ease; }
+  .usage-range[aria-expanded="true"] .usage-range-caret { transform: rotate(180deg); }
+  .usage-calendar { position: fixed; top: 0; left: 0; z-index: 65; box-sizing: border-box; width: 224px; max-width: calc(100vw - 16px); padding: 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.32)) 90%, transparent); background: color-mix(in srgb, var(--card, var(--background, #ffffff)) 97%, var(--background, #ffffff)); color: var(--foreground, #18181b); box-shadow: 0 8px 24px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .18); font-size: 11.5px; font-variant-numeric: tabular-nums; backdrop-filter: blur(8px); }
+  .usage-calendar[hidden] { display: none; }
+  .usage-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+  .usage-cal-title { font-weight: 600; font-size: 12px; color: var(--foreground, #18181b); }
+  .usage-cal-nav { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground, #71717a); font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+  .usage-cal-nav:hover:enabled { color: var(--foreground, #18181b); background: color-mix(in srgb, var(--foreground, #18181b) 8%, transparent); }
+  .usage-cal-nav:disabled { opacity: .3; cursor: default; }
+  .usage-cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 3px; text-align: center; font-size: 10px; color: var(--muted-foreground, #71717a); }
+  .usage-cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .usage-cal-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .usage-cal-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 26px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--foreground, #18181b); font: inherit; font-size: 11px; line-height: 1; cursor: pointer; }
+  .usage-cal-month { height: 30px; font-size: 11.5px; }
+  .usage-cal-cell:hover:enabled { background: color-mix(in srgb, var(--foreground, #18181b) 10%, transparent); }
+  .usage-cal-cell[data-outside] { color: var(--muted-foreground, #71717a); opacity: .55; }
+  .usage-cal-cell[data-in-range] { background: color-mix(in srgb, #388bfd 16%, transparent); }
+  .usage-cal-cell[data-today] { box-shadow: inset 0 0 0 1px color-mix(in srgb, #388bfd 65%, transparent); }
+  .usage-cal-cell[data-selected] { background: #388bfd; color: #fff; font-weight: 600; opacity: 1; }
+  .usage-cal-cell:disabled { opacity: .28; cursor: default; }
+  .usage-cal-cell:focus-visible, .usage-cal-nav:focus-visible, .usage-cal-today:focus-visible { outline: 2px solid #388bfd; outline-offset: 1px; }
+  .usage-cal-dot { width: 4px; height: 4px; border-radius: 50%; background: #388bfd; margin-top: 2px; flex: none; }
+  .usage-cal-cell[data-selected] .usage-cal-dot { background: #fff; }
+  .usage-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 70%, transparent); font-size: 10.5px; color: var(--muted-foreground, #71717a); }
+  .usage-cal-legend { display: inline-flex; align-items: center; gap: 4px; }
+  .usage-cal-legend .usage-cal-dot { margin-top: 0; }
+  .usage-cal-today { padding: 2px 6px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--foreground, #18181b) 8%, transparent); color: var(--foreground, #18181b); font: inherit; font-size: 10.5px; cursor: pointer; }
+  .usage-cal-today:hover:enabled { background: color-mix(in srgb, var(--foreground, #18181b) 14%, transparent); }
+  .usage-cal-today:disabled { opacity: .35; cursor: default; }
   .usage-nav-total { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; white-space: nowrap; color: color-mix(in srgb, var(--foreground, #18181b) 88%, transparent); }
   .usage-bars { display: flex; gap: 3px; height: 72px; margin-bottom: 14px; border-bottom: 1px solid var(--border, rgba(142,142,147,.24)); }
   .usage-bar { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
@@ -337,6 +371,30 @@ export const SIDEBAR_CSS = `
   .usage-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .usage-model-share { min-width: 30px; text-align: right; color: var(--muted-foreground, #71717a); }
   .usage-model-tokens { min-width: 40px; text-align: right; white-space: nowrap; font-weight: 500; color: color-mix(in srgb, var(--foreground, #18181b) 88%, transparent); }
+  .usage-title[data-usage-tip] { cursor: help; }
+  .usage-total[data-usage-tip], .usage-model[data-usage-tip], .usage-nav-total[data-usage-tip] { border-radius: 4px; transition: background .1s ease; }
+  .usage-total[data-usage-tip]:hover, .usage-total[data-usage-tip][data-tip-active],
+  .usage-model[data-usage-tip]:hover, .usage-model[data-usage-tip][data-tip-active],
+  .usage-nav-total[data-usage-tip]:hover, .usage-nav-total[data-usage-tip][data-tip-active] { background: color-mix(in srgb, var(--foreground, #18181b) 6%, transparent); }
+  .usage-cell[data-usage-tip] { transition: box-shadow .1s ease; }
+  .usage-cell[data-usage-tip]:hover, .usage-cell[data-usage-tip][data-tip-active] { position: relative; z-index: 1; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--foreground, #18181b) 72%, transparent); }
+  .usage-bar[data-usage-tip] { border-radius: 3px 3px 0 0; transition: background .1s ease; }
+  .usage-bar[data-usage-tip]:hover, .usage-bar[data-usage-tip][data-tip-active] { background: color-mix(in srgb, var(--foreground, #18181b) 7%, transparent); }
+  .usage-bar[data-usage-tip]:hover .usage-bar-stack, .usage-bar[data-usage-tip][data-tip-active] .usage-bar-stack { filter: brightness(1.12); }
+  .usage-tooltip { position: fixed; top: 0; left: 0; z-index: 60; pointer-events: none; box-sizing: border-box; width: max-content; max-width: min(296px, calc(100vw - 16px)); padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.32)) 90%, transparent); background: color-mix(in srgb, var(--card, var(--background, #ffffff)) 96%, var(--background, #ffffff)); color: var(--foreground, #18181b); box-shadow: 0 6px 20px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .18); font-size: 11.5px; line-height: 1.45; font-variant-numeric: tabular-nums; backdrop-filter: blur(8px); }
+  .usage-tooltip[hidden] { display: none; }
+  .usage-tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .usage-tip-title { font-weight: 600; color: var(--foreground, #18181b); white-space: nowrap; }
+  .usage-tip-meta { font-size: 11px; color: var(--muted-foreground, #71717a); white-space: nowrap; }
+  .usage-tip-total { margin-top: 2px; font-size: 12.5px; font-weight: 600; color: var(--foreground, #18181b); }
+  .usage-tip-rows { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 70%, transparent); }
+  .usage-tip-rows:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .usage-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .usage-tip-k { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground, #71717a); }
+  .usage-tip-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+  .usage-tip-v { flex: none; font-weight: 500; color: color-mix(in srgb, var(--foreground, #18181b) 92%, transparent); white-space: nowrap; }
+  .usage-tip-foot { margin-top: 6px; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 70%, transparent); font-size: 10.5px; color: var(--muted-foreground, #71717a); overflow-wrap: anywhere; }
+  .usage-tip-prose { color: color-mix(in srgb, var(--foreground, #18181b) 90%, transparent); overflow-wrap: anywhere; }
 
   @container stats (width < 420px) {
     .usage-block:not([hidden]) ~ .usage-block:not([hidden]) { padding-top: calc(var(--agy-section-gap) + 2px); border-top: 1px solid var(--border, rgba(142,142,147,.24)); }
@@ -575,11 +633,43 @@ export const SIDEBAR_CSS = `
   .pv-launch-card { display: flex; flex-direction: column; gap: 9px; }
   .pv-launch-card[hidden] { display: none; }
   .pv-launch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .pv-launch-row[hidden] { display: none; }
+  .pv-launch-subrow { padding-left: 12px; margin-left: 4px; border-left: 2px solid var(--border, rgba(142,142,147,.28)); }
   .pv-launch-col { display: flex; flex-direction: column; gap: 5px; }
   .pv-launch-actions { display: inline-flex; gap: 6px; }
   .pv-launch-btn { position: relative; display: inline-flex; align-items: center; padding: 3px 9px; font: inherit; font-size: 12px; color: var(--foreground, #18181b); background: var(--card, transparent); border: 1px solid var(--border, rgba(142,142,147,.32)); border-radius: 5px; cursor: pointer; }
   .pv-launch-btn[hidden] { display: none; }
+  .pv-launch-btn.primary { background: var(--agy-theme-accent, #3b82f6); border-color: var(--agy-theme-accent, #3b82f6); color: #fff; }
   .pv-launch-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .pv-crop-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); }
+  .pv-crop-backdrop[hidden] { display: none; }
+  .pv-crop-modal { width: min(360px, 100%); max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: var(--card, var(--background, #ffffff)); border: 1px solid var(--border, rgba(142,142,147,.32)); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45); color: var(--foreground, #18181b); }
+  .pv-crop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .pv-crop-title { font-size: 13px; font-weight: 600; }
+  .pv-crop-hint { font-size: 11px; color: var(--muted-foreground, #71717a); }
+  .pv-crop-frame { position: relative; width: 100%; max-height: 240px; margin: 0 auto; border-radius: 8px; overflow: hidden; border: 1px solid var(--border, rgba(142,142,147,.32)); background: rgba(120, 120, 140, 0.12); cursor: grab; touch-action: none; user-select: none; }
+  .pv-crop-frame.dragging { cursor: grabbing; }
+  .pv-crop-pic { position: absolute; inset: 0; background-repeat: no-repeat; background-size: cover; pointer-events: none; will-change: transform; }
+  .pv-crop-grid { position: absolute; inset: 0; pointer-events: none; opacity: 0.32; background-image: linear-gradient(to right, rgba(255,255,255,0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.45) 1px, transparent 1px); background-size: 33.333% 33.333%; }
+  .pv-crop-safe { position: absolute; pointer-events: none; border: 1px dashed rgba(255, 255, 255, 0.65); background: rgba(18, 20, 28, 0.24); border-radius: 6px; }
+  .pv-crop-safe[hidden] { display: none; }
+  .pv-crop-ctrl { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .pv-crop-ctrl input[type="range"] { flex: 1; min-width: 0; }
+  .pv-crop-pct { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted-foreground, #71717a); }
+  .pv-crop-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pv-crop-right { display: inline-flex; gap: 6px; }
+  .pv-wp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 6px; }
+  .pv-wp-grid[hidden] { display: none; }
+  .pv-wp-tile { position: relative; aspect-ratio: 16 / 10; border-radius: 6px; border: 1px solid var(--border, rgba(142,142,147,.32)); background: var(--card, transparent); overflow: hidden; cursor: pointer; padding: 0; color: var(--foreground, #18181b); display: flex; align-items: center; justify-content: center; font: inherit; font-size: 11px; }
+  .pv-wp-tile.active { border-color: var(--agy-theme-accent, #3b82f6); box-shadow: 0 0 0 1.5px var(--agy-theme-accent, #3b82f6); }
+  .pv-wp-tile.is-none { border-style: dashed; color: var(--muted-foreground, #71717a); }
+  .pv-wp-tile.is-html { background: linear-gradient(135deg, #27223a 0%, #1b2a42 100%); color: #eef2ff; flex-direction: column; gap: 2px; padding: 4px; }
+  .pv-wp-badge { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 1px 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.18); }
+  .pv-wp-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9.5px; opacity: 0.85; }
+  .pv-wp-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pv-wp-del { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: rgba(15, 16, 22, 0.72); color: #fff; font-size: 11px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0; transition: opacity 0.14s ease; padding: 0; }
+  .pv-wp-tile:hover .pv-wp-del, .pv-wp-tile:focus-within .pv-wp-del, .pv-wp-del:focus-visible { opacity: 1; }
+  .pv-wp-del:hover { background: #ef4444; }
   .pv-launch-row select, .pv-launch-text { font: inherit; font-size: 12px; color: var(--foreground, #18181b); background: var(--card, transparent); border: 1px solid var(--border, rgba(142,142,147,.32)); border-radius: 5px; padding: 3px 7px; }
   .pv-launch-text { width: 100%; min-height: 46px; line-height: 1.45; padding: 6px 8px; resize: vertical; user-select: text; }
   .pv-launch-note { font-size: 11.5px; line-height: 1.45; color: var(--muted-foreground, #71717a); }
@@ -705,6 +795,8 @@ export const SIDEBAR_HTML = `
             <div class="usage-block" id="usage-models" hidden></div>
           </section>
         </div>
+        <div class="usage-tooltip" id="usage-tooltip" role="tooltip" hidden></div>
+        <div class="usage-calendar" id="usage-calendar" role="dialog" aria-modal="false" hidden></div>
       </div>
 
       <section class="settings sidebar-view" id="sidebar-settings" role="tabpanel" aria-labelledby="sidebar-tab-settings" hidden>
@@ -873,6 +965,7 @@ export const SIDEBAR_HTML = `
         ${renderPickCard('usageScope', [['t3', 'scopeT3', 'T3 Code'], ['all', 'scopeAll', 'T3 + Antigravity']])}
         ${renderCheckCard({ id: 'opt-usage-act', key: 'showUsageActivity', checked: true })}
         ${renderCheckCard({ id: 'opt-usage-models', key: 'showModelUsage', checked: true })}
+        ${renderCheckCard({ id: 'opt-usage-tooltip-delay', helpId: 'usage-tooltip-delay', key: 'usageTooltipDelay', tip: 'usageTooltipDelayTip', checked: false })}
 
         <div class="settings-scope" data-i18n="chatWindowSection"></div>
         ${renderCheckCard({ id: 'opt-right-sidebar', key: 'showRightSidebar', checked: true })}
@@ -897,39 +990,74 @@ export const SIDEBAR_HTML = `
             <span class="setting-label" data-i18n="launchWallpaper"></span>
             <span class="pv-launch-note" id="setting-launch-wallpaper-note" role="status" hidden></span>
             <span class="pv-launch-actions">
-              <label class="pv-launch-btn"><input id="setting-launch-wallpaper-file" type="file" accept="image/*" /><span data-i18n="launchWallpaperPick"></span></label>
-              <button type="button" class="pv-launch-btn" id="setting-launch-wallpaper-remove" hidden><span data-i18n="launchWallpaperRemove"></span></button>
+              <label class="pv-launch-btn"><input id="setting-launch-wallpaper-file" type="file" accept="image/*,.html,.htm,text/html" /><span data-i18n="launchWallpaperPick"></span></label>
+              <button type="button" class="pv-launch-btn" id="setting-launch-wallpaper-crop" hidden><span data-i18n="launchWallpaperCrop"></span></button>
             </span>
           </div>
+          <div class="pv-wp-grid" id="launch-wallpaper-grid" hidden></div>
           <label class="pv-launch-row" data-setting-card="launchLayout"><span class="setting-label" data-i18n="launchLayout"></span>
-            <select name="launchLayout"><option value="side" data-i18n="launchLayoutSide"></option><option value="overlay" data-i18n="launchLayoutOverlay"></option></select>
+            <select name="launchLayout"><option value="top-left" data-i18n="launchLayoutTopLeft"></option><option value="bottom-left" data-i18n="launchLayoutBottomLeft"></option><option value="top-right" data-i18n="launchLayoutTopRight"></option><option value="bottom-right" data-i18n="launchLayoutBottomRight"></option></select>
+          </label>
+          <label class="pv-launch-row" data-setting-card="launchArrangement"><span class="setting-label" data-i18n="launchArrangement"></span>
+            <select name="launchArrangement"><option value="vertical" data-i18n="launchArrVertical"></option><option value="horizontal-compact" data-i18n="launchArrCompact"></option><option value="horizontal-fill" data-i18n="launchArrFill"></option></select>
+          </label>
+          <label class="pv-launch-row" data-setting-card="launchStyle"><span class="setting-label" data-i18n="launchStyle"></span>
+            <select name="launchStyle"><option value="glass" data-i18n="launchStyleGlass"></option><option value="dock" data-i18n="launchStyleDock"></option><option value="split" data-i18n="launchStyleSplit"></option></select>
+          </label>
+          <label class="pv-launch-row pv-launch-subrow" data-setting-card="launchImageEdge"><span class="setting-label" data-i18n="launchImageEdge"></span>
+            <select name="launchImageEdge"><option value="crisp" data-i18n="launchEdgeCrisp"></option><option value="frame" data-i18n="launchEdgeFrame"></option></select>
+          </label>
+          <label class="pv-launch-row" data-setting-card="launchHeaderStyle"><span class="setting-label" data-i18n="launchHeaderStyle"></span>
+            <select name="launchHeaderStyle"><option value="poster" data-i18n="launchHeaderPoster"></option><option value="poster-bottom" data-i18n="launchHeaderPosterBottom"></option><option value="pill" data-i18n="launchHeaderPill"></option></select>
           </label>
           <div class="pv-launch-sliders">
             <label class="pv-launch-srow" data-setting-card="launchPanelWidth"><span class="setting-label" data-i18n="launchPanelWidth"></span>
-              <span class="pv-launch-end pv-launch-lo" data-i18n="launchWidthNarrow"></span><input name="launchPanelWidth" type="range" min="560" max="960" step="20" /><span class="pv-launch-end" data-i18n="launchWidthWide"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchWidthNarrow"></span><input name="launchPanelWidth" type="range" min="560" max="1440" step="20" /><span class="pv-launch-end" data-i18n="launchWidthWide"></span>
             </label>
             <label class="pv-launch-srow" data-setting-card="launchPanelHeight"><span class="setting-label" data-i18n="launchPanelHeight"></span>
-              <span class="pv-launch-end pv-launch-lo" data-i18n="launchHeightAuto"></span><input name="launchPanelHeight" type="range" min="0" max="640" step="20" /><span class="pv-launch-end" data-i18n="launchHeightTall"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchHeightAuto"></span><input name="launchPanelHeight" type="range" min="0" max="960" step="20" /><span class="pv-launch-end" data-i18n="launchHeightTall"></span>
             </label>
-            <label class="pv-launch-srow" data-setting-card="launchImageWidth"><span class="setting-label" data-i18n="launchImageWidth"></span>
-              <span class="pv-launch-end pv-launch-lo" data-i18n="launchImageSmall"></span><input name="launchImageWidth" type="range" min="28" max="52" step="1" /><span class="pv-launch-end" data-i18n="launchImageLarge"></span>
-            </label>
-            <label class="pv-launch-srow" data-setting-card="launchImageFade"><span class="setting-label" data-i18n="launchImageFade"></span>
-              <span class="pv-launch-end pv-launch-lo" data-i18n="launchFadeNone"></span><input name="launchImageFade" type="range" min="0" max="100" step="2" /><span class="pv-launch-end" data-i18n="launchFadeFull"></span>
-            </label>
-            <label class="pv-launch-srow" data-setting-card="launchFocusY"><span class="setting-label" data-i18n="launchFocusY"></span>
-              <span class="pv-launch-end pv-launch-lo" data-i18n="launchFocusTop"></span><input name="launchFocusY" type="range" min="0" max="100" step="1" /><span class="pv-launch-end" data-i18n="launchFocusBottom"></span>
+            <label class="pv-launch-srow" data-setting-card="launchInfoWidth"><span class="setting-label" data-i18n="launchInfoWidth"></span>
+              <span class="pv-launch-end pv-launch-lo" data-i18n="launchWidthNarrow"></span><input name="launchInfoWidth" type="range" min="18" max="76" step="1" /><span class="pv-launch-end" data-i18n="launchWidthWide"></span>
             </label>
           </div>
-          <label class="pv-launch-col" data-setting-card="launchGreeting"><span class="setting-label" data-i18n="launchGreeting"></span>
+          <div class="pv-crop-backdrop" id="launch-crop-modal" role="dialog" aria-modal="true" hidden>
+            <div class="pv-crop-modal">
+              <div class="pv-crop-head">
+                <span class="pv-crop-title" data-i18n="launchCropTitle"></span>
+                <span class="pv-crop-hint" data-i18n="launchCropHint"></span>
+              </div>
+              <div class="pv-crop-frame" id="launch-crop-frame">
+                <div class="pv-crop-pic" id="launch-crop-pic"></div>
+                <div class="pv-crop-grid" aria-hidden="true"></div>
+                <div class="pv-crop-safe" id="launch-crop-safe" hidden aria-hidden="true"></div>
+              </div>
+              <label class="pv-crop-ctrl">
+                <span data-i18n="launchCropZoom"></span>
+                <input id="launch-crop-zoom" type="range" min="100" max="300" step="1" value="100" />
+                <span class="pv-crop-pct" id="launch-crop-pct">100%</span>
+              </label>
+              <div class="pv-crop-actions">
+                <button type="button" class="pv-launch-btn" id="launch-crop-reset"><span data-i18n="launchCropReset"></span></button>
+                <span class="pv-crop-right">
+                  <button type="button" class="pv-launch-btn" id="launch-crop-cancel"><span data-i18n="launchCropCancel"></span></button>
+                  <button type="button" class="pv-launch-btn primary" id="launch-crop-save"><span data-i18n="launchCropSave"></span></button>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="pv-launch-col" data-setting-card="launchGreeting">
             <textarea class="pv-launch-text" name="launchGreeting" rows="2" maxlength="200" spellcheck="false" autocomplete="off"></textarea>
-          </label>
+          </div>
           <div class="pv-launch-mods">
             <label class="setting-check"><input name="launchShowQuota" type="checkbox" checked /><span data-i18n="launchShowQuota"></span></label>
             <label class="setting-check"><input name="launchShowUsage" type="checkbox" checked /><span data-i18n="launchShowUsage"></span></label>
             <label class="setting-check"><input name="launchShowHeatmap" type="checkbox" checked /><span data-i18n="launchShowHeatmap"></span></label>
             <label class="setting-check"><input name="launchShowModels" type="checkbox" checked /><span data-i18n="launchShowModels"></span></label>
           </div>
+          <label class="pv-launch-row pv-launch-subrow" data-setting-card="launchModelsStyle"><span class="setting-label" data-i18n="launchModelsStyle"></span>
+            <select name="launchModelsStyle"><option value="vertical" data-i18n="launchModelsVertical"></option><option value="horizontal" data-i18n="launchModelsHorizontal"></option></select>
+          </label>
         </div>
 
         <div class="settings-scope" data-i18n="inputPetSection"></div>
@@ -1081,16 +1209,20 @@ export function buildSidebarRuntimeCode() {
         customBubbleColorHint: 'Applies the global theme color to user bubbles and reply accents; hover a message dot to override individually.',
         bubblePreviewUser: 'How do I fix this build error?', bubblePreviewAgent: 'Checking the stack trace and related files…',
         launchPanel: 'Show launch panel on empty conversations', launchPanelTip: 'A card above the input box on new/empty threads: greeting, quota, usage and activity.',
-        launchWallpaper: 'Wallpaper', launchWallpaperPick: 'Choose image…', launchWallpaperRemove: 'Remove',
-        launchWallpaperUnreadable: 'Cannot read this image', launchWallpaperFailed: 'Could not save',
-        launchLayout: 'Layout', launchLayoutSide: 'Image left', launchLayoutOverlay: 'Image as background',
+        launchWallpaper: 'Wallpaper gallery', launchWallpaperPick: 'Add image / HTML…', launchWallpaperCrop: 'Adjust crop', launchWallpaperNone: 'None', launchWallpaperRemove: 'Remove', launchWallpaperLimit: 'Gallery is full (max 30)',
+        launchWallpaperUnreadable: 'Cannot read this file', launchWallpaperFailed: 'Could not save',
+        launchLayout: 'Info position', launchLayoutTopLeft: 'Top-left', launchLayoutBottomLeft: 'Bottom-left', launchLayoutTopRight: 'Top-right', launchLayoutBottomRight: 'Bottom-right',
+        launchArrangement: 'Arrangement', launchArrVertical: 'Vertical', launchArrCompact: 'Horizontal compact', launchArrFill: 'Horizontal fill',
+        launchStyle: 'Style', launchStyleGlass: 'Floating glass', launchStyleDock: 'Frosted dock', launchStyleSplit: 'Clean split',
+        launchHeaderStyle: 'Greeting style', launchHeaderPoster: 'Top-left poster', launchHeaderPosterBottom: 'Bottom-left poster', launchHeaderPosterTopRight: 'Top-right poster', launchHeaderPosterBottomRight: 'Bottom-right poster', launchHeaderPill: 'Bottom-left pill', launchHeaderPillBottomRight: 'Bottom-right pill', launchHeaderPillTopLeft: 'Top-left pill', launchHeaderPillTopRight: 'Top-right pill', launchHeaderInfoTop: 'Info header',
+        launchImageEdge: 'Image edge', launchEdgeCrisp: 'Crisp hairline', launchEdgeFrame: 'Inset frame',
         launchPanelWidth: 'Card width', launchWidthNarrow: 'Narrow', launchWidthWide: 'Wide',
         launchPanelHeight: 'Card height', launchHeightAuto: 'Short', launchHeightTall: 'Tall',
-        launchImageWidth: 'Image size', launchImageSmall: 'Small', launchImageLarge: 'Large',
-        launchImageFade: 'Edge fade', launchFadeNone: 'None', launchFadeFull: 'Wide',
-        launchFocusY: 'Image focus', launchFocusTop: 'Top', launchFocusBottom: 'Bottom',
-        launchGreeting: 'Greeting', launchGreetingHint: 'Leave empty for automatic greeting. Separate with | to rotate daily. Supports {period}, {weekday}, {date}.',
+        launchInfoWidth: 'Info width', launchImageSmall: 'Small', launchImageLarge: 'Large',
+        launchCropTitle: 'Adjust wallpaper framing', launchCropHint: 'Drag to pan, scroll or slide to zoom', launchCropZoom: 'Zoom', launchCropReset: 'Reset', launchCropCancel: 'Cancel', launchCropSave: 'Apply',
+        launchGreeting: 'Greeting', launchGreetingHint: 'Greeting: leave empty for automatic greeting. Separate with | to rotate daily. Supports {period}, {weekday}, {date}.',
         launchShowQuota: 'Quota', launchShowUsage: 'Usage', launchShowHeatmap: 'Activity', launchShowModels: 'Model share',
+        launchModelsStyle: 'Model share bar', launchModelsVertical: 'Vertical links', launchModelsHorizontal: 'Compact bar',
         showDesktopPet: 'Windows desktop pet', desktopPetTip: 'Draggable Gemini Argon desktop pet on Windows to watch session state or launch a new chat.',
         inputPet: 'Top-right of input box', inputPetTip: 'Pixel cat standing on the top-right corner of the composer: idle, working, done, error, and asleep after 10 minutes.',
         inputPetKind: 'Look', inputPetKindSprite: 'Pixel cat', inputPetKindCustom: 'My pictures', inputPetSize: 'Size',
@@ -1117,6 +1249,7 @@ export function buildSidebarRuntimeCode() {
         showSpeed: 'Generation speed', speedEffects: 'Speed dot effects',
         usageScope: 'Usage scope', scopeT3: 'T3 Code only', scopeAll: 'All local Antigravity',
         showUsageActivity: 'Token activity heatmap', showModelUsage: 'Usage by model chart',
+        usageTooltipDelay: 'Hover tooltip delay', usageTooltipDelayTip: 'Wait 1 second before showing usage chart hover tooltips. Off by default (shows immediately).',
         fxModelSwitcher: 'T3 Provider & Model', fxPreviewSection: 'Elemental Preview',
         nativeModelCapsule: 'Revert to native model capsule',
         hideModelTags: 'Hide model tags', hideDefaultEffort: 'Hide default effort',
@@ -1155,16 +1288,20 @@ export function buildSidebarRuntimeCode() {
         customBubbleColorHint: '开启后对话气泡与 AI 回复竖线自动使用全局主题色；点击消息操作栏圆点可单独标注。',
         bubblePreviewUser: '帮我看看这个报错怎么修？', bubblePreviewAgent: '正在排查堆栈信息与相关代码…',
         launchPanel: '新对话页显示启动面板', launchPanelTip: '在新对话页或空白会话上方显示卡片：问候、额度、用量与活跃度。',
-        launchWallpaper: '壁纸', launchWallpaperPick: '选择图片…', launchWallpaperRemove: '移除',
-        launchWallpaperUnreadable: '无法读取这张图片', launchWallpaperFailed: '保存失败',
-        launchLayout: '布局', launchLayoutSide: '左图右文', launchLayoutOverlay: '图片作背景',
+        launchWallpaper: '壁纸图库', launchWallpaperPick: '添加图片 / HTML…', launchWallpaperCrop: '调整构图', launchWallpaperNone: '无', launchWallpaperRemove: '移除', launchWallpaperLimit: '图库已满（最多 30 项）',
+        launchWallpaperUnreadable: '无法读取这个文件', launchWallpaperFailed: '保存失败',
+        launchLayout: '信息位置', launchLayoutTopLeft: '左上', launchLayoutBottomLeft: '左下', launchLayoutTopRight: '右上', launchLayoutBottomRight: '右下',
+        launchArrangement: '排列方式', launchArrVertical: '竖排', launchArrCompact: '横排紧凑', launchArrFill: '横排填充',
+        launchStyle: '图文风格', launchStyleGlass: '悬浮毛玻璃', launchStyleDock: '半透融合', launchStyleSplit: '图文分割',
+        launchHeaderStyle: '问候样式', launchHeaderPoster: '左上无框海报', launchHeaderPosterBottom: '左下无框海报', launchHeaderPosterTopRight: '右上无框海报', launchHeaderPosterBottomRight: '右下无框海报', launchHeaderPill: '左下短胶囊', launchHeaderPillBottomRight: '右下短胶囊', launchHeaderPillTopLeft: '左上短胶囊', launchHeaderPillTopRight: '右上短胶囊', launchHeaderInfoTop: '信息区顶栏',
+        launchImageEdge: '边缘样式', launchEdgeCrisp: '锐利微线', launchEdgeFrame: '装裱画框',
         launchPanelWidth: '卡片宽度', launchWidthNarrow: '窄', launchWidthWide: '宽',
         launchPanelHeight: '卡片高度', launchHeightAuto: '低', launchHeightTall: '高',
-        launchImageWidth: '图片大小', launchImageSmall: '小', launchImageLarge: '大',
-        launchImageFade: '边缘渐变', launchFadeNone: '无', launchFadeFull: '宽',
-        launchFocusY: '图片位置', launchFocusTop: '顶部', launchFocusBottom: '底部',
-        launchGreeting: '问候语', launchGreetingHint: '留空则按时间自动问候。用 | 分隔多条每日轮换；支持 {时段} {星期} {日期}。',
+        launchInfoWidth: '信息栏宽度', launchImageSmall: '小', launchImageLarge: '大',
+        launchCropTitle: '调整壁纸构图', launchCropHint: '拖拽平移，滚轮或滑块缩放', launchCropZoom: '缩放', launchCropReset: '重置', launchCropCancel: '取消', launchCropSave: '确定',
+        launchGreeting: '问候语', launchGreetingHint: '问候语：留空则按时间自动问候。用 | 分隔多条每日轮换；支持 {时段} {星期} {日期}。',
         launchShowQuota: '额度', launchShowUsage: '用量', launchShowHeatmap: '活跃度', launchShowModels: '模型占比',
+        launchModelsStyle: '占比样式', launchModelsVertical: '竖条连线', launchModelsHorizontal: '横条紧凑',
         showDesktopPet: 'Windows 桌面桌宠', desktopPetTip: '在桌面显示可拖动的桌宠，用于查看会话状态或快速发起新对话。',
         inputPet: '输入框右上角', inputPetTip: '像素小猫站在输入框右上角，跟随对话切换状态（空闲/工作/完成/出错/10分钟休眠），点击可互动跳跃。',
         inputPetKind: '形象', inputPetKindSprite: '像素猫', inputPetKindCustom: '我的图片', inputPetSize: '大小',
@@ -1191,6 +1328,7 @@ export function buildSidebarRuntimeCode() {
         showSpeed: '生成速度', speedEffects: '速度状态动效',
         usageScope: '统计范围', scopeT3: '仅 T3 Code', scopeAll: 'T3 + 本机 Antigravity',
         showUsageActivity: 'Token 活动热力图', showModelUsage: '按模型统计柱状图',
+        usageTooltipDelay: '悬浮提示延迟', usageTooltipDelayTip: '开启后鼠标悬停在用量图表上需等待 1 秒才弹出提示卡片；默认关闭（立即显示）。',
         fxModelSwitcher: 'T3 账号与模型切换', fxPreviewSection: '元素动效预览',
         nativeModelCapsule: '退回原生模型胶囊',
         hideModelTags: '隐藏模型标签', hideDefaultEffort: '隐藏默认强度',
@@ -1229,16 +1367,20 @@ export function buildSidebarRuntimeCode() {
         customBubbleColorHint: '開啟後對話氣泡與 AI 回覆豎線自動使用全域主題色；點擊訊息操作列圓點可單獨標註。',
         bubblePreviewUser: '幫我看看這個報錯怎麼修？', bubblePreviewAgent: '正在排查堆疊資訊與相關程式碼…',
         launchPanel: '新對話頁顯示啟動面板', launchPanelTip: '在新對話頁或空白對話上方顯示卡片：問候、額度、用量與活躍度。',
-        launchWallpaper: '桌布', launchWallpaperPick: '選擇圖片…', launchWallpaperRemove: '移除',
-        launchWallpaperUnreadable: '無法讀取這張圖片', launchWallpaperFailed: '儲存失敗',
-        launchLayout: '版面', launchLayoutSide: '左圖右文', launchLayoutOverlay: '圖片作背景',
+        launchWallpaper: '桌布圖庫', launchWallpaperPick: '新增圖片 / HTML…', launchWallpaperCrop: '調整構圖', launchWallpaperNone: '無', launchWallpaperRemove: '移除', launchWallpaperLimit: '圖庫已滿（最多 30 項）',
+        launchWallpaperUnreadable: '無法讀取這個檔案', launchWallpaperFailed: '儲存失敗',
+        launchLayout: '資訊位置', launchLayoutTopLeft: '左上', launchLayoutBottomLeft: '左下', launchLayoutTopRight: '右上', launchLayoutBottomRight: '右下',
+        launchArrangement: '排列方式', launchArrVertical: '豎排', launchArrCompact: '橫排緊湊', launchArrFill: '橫排填滿',
+        launchStyle: '圖文風格', launchStyleGlass: '懸浮毛玻璃', launchStyleDock: '半透融合', launchStyleSplit: '圖文分割',
+        launchHeaderStyle: '問候樣式', launchHeaderPoster: '左上無框海報', launchHeaderPosterBottom: '左下無框海報', launchHeaderPosterTopRight: '右上無框海報', launchHeaderPosterBottomRight: '右下無框海報', launchHeaderPill: '左下短膠囊', launchHeaderPillBottomRight: '右下短膠囊', launchHeaderPillTopLeft: '左上短膠囊', launchHeaderPillTopRight: '右上短膠囊', launchHeaderInfoTop: '資訊區頂欄',
+        launchImageEdge: '邊緣樣式', launchEdgeCrisp: '銳利微線', launchEdgeFrame: '裝裱畫框',
         launchPanelWidth: '卡片寬度', launchWidthNarrow: '窄', launchWidthWide: '寬',
         launchPanelHeight: '卡片高度', launchHeightAuto: '低', launchHeightTall: '高',
-        launchImageWidth: '圖片大小', launchImageSmall: '小', launchImageLarge: '大',
-        launchImageFade: '邊緣漸層', launchFadeNone: '無', launchFadeFull: '寬',
-        launchFocusY: '圖片位置', launchFocusTop: '頂部', launchFocusBottom: '底部',
-        launchGreeting: '問候語', launchGreetingHint: '留空則依時間自動問候。用 | 分隔多條每日輪換；支援 {時段} {星期} {日期}。',
+        launchInfoWidth: '資訊欄寬度', launchImageSmall: '小', launchImageLarge: '大',
+        launchCropTitle: '調整桌布構圖', launchCropHint: '拖曳平移，滾輪或滑桿縮放', launchCropZoom: '縮放', launchCropReset: '重設', launchCropCancel: '取消', launchCropSave: '確定',
+        launchGreeting: '問候語', launchGreetingHint: '問候語：留空則依時間自動問候。用 | 分隔多條每日輪換；支援 {時段} {星期} {日期}。',
         launchShowQuota: '額度', launchShowUsage: '用量', launchShowHeatmap: '活躍度', launchShowModels: '模型佔比',
+        launchModelsStyle: '佔比樣式', launchModelsVertical: '豎條連線', launchModelsHorizontal: '橫條緊湊',
         showDesktopPet: 'Windows 桌面桌寵', desktopPetTip: '在桌面顯示可拖曳的桌寵，用於檢視工作階段狀態或快速發起新對話。',
         inputPet: '輸入框右上角', inputPetTip: '像素小貓站在輸入框右上角，跟隨對話切換狀態（閒置/工作中/完成/出錯/10分鐘休眠），點擊可互動跳躍。',
         inputPetKind: '形象', inputPetKindSprite: '像素貓', inputPetKindCustom: '我的圖片', inputPetSize: '大小',
@@ -1265,6 +1407,7 @@ export function buildSidebarRuntimeCode() {
         showSpeed: '生成速度', speedEffects: '速度狀態動效',
         usageScope: '統計範圍', scopeT3: '僅 T3 Code', scopeAll: 'T3 + 本機 Antigravity',
         showUsageActivity: 'Token 活動熱力圖', showModelUsage: '按模型統計長條圖',
+        usageTooltipDelay: '懸停提示延遲', usageTooltipDelayTip: '開啟後滑鼠懸停在用量圖表上需等待 1 秒才彈出提示卡片；預設關閉（立即顯示）。',
         fxModelSwitcher: 'T3 帳號與模型切換', fxPreviewSection: '元素動效預覽',
         nativeModelCapsule: '退回原生模型膠囊',
         hideModelTags: '隱藏模型標籤', hideDefaultEffort: '隱藏預設強度',
@@ -1376,7 +1519,15 @@ export function buildSidebarRuntimeCode() {
       let view = 'stats';
       let usageScale = 'day';
       let usagePeriod = 'day';
-      let usageShift = 0;
+      let usageAnchor = null;
+      let usageCalendarOpen = false;
+      let usageCalendarCursor = null;
+      const usageKeys = { activity: '', models: '' };
+      let usageTipTarget = null;
+      let usageTipTimer = null;
+      let usageTipPending = null;
+      let launchGalleryItems = [];
+      let launchGalleryLoaded = false;
       let fxSelectedId = 'neon';
       let fxOrchOn = true;
       let fxPct = 0.67;
@@ -1589,6 +1740,9 @@ export function buildSidebarRuntimeCode() {
             qHtml += '<div class="quota-acct-row">' + ui.escapeHtml(v.t.account + ': ' + v.accountLabel) + '</div>';
           }
           if (!v.groups.length) {
+            if (v.quotaPaused && v.quotaStale) {
+              qHtml += '<div class="quota-note" data-quota-retry="1" style="cursor:pointer;text-decoration:underline">' + ui.escapeHtml(v.quotaStale) + '</div>';
+            }
             let msg = v.t.noQuota;
             if (v.quotaReason === 'account-mismatch') msg = v.t.noQuotaMismatch;
             else if (v.quotaReason === 'cli-unauthenticated') {
@@ -1632,7 +1786,11 @@ export function buildSidebarRuntimeCode() {
               }
               qHtml += '</div>';
             }
-            if (v.quotaStale) qHtml += '<div class="quota-note">' + ui.escapeHtml(v.quotaStale) + '</div>';
+            if (v.quotaStale) {
+              qHtml += v.quotaPaused
+                ? '<div class="quota-note" data-quota-retry="1" style="cursor:pointer;text-decoration:underline">' + ui.escapeHtml(v.quotaStale) + '</div>'
+                : '<div class="quota-note">' + ui.escapeHtml(v.quotaStale) + '</div>';
+            }
           }
           if (v.cooldownAccounts.length > 0) {
             qHtml += '<div class="quota-cooldown"><div class="quota-cooldown-title">' + ui.escapeHtml(v.t.cooldownTitle) + '</div>';
@@ -1656,6 +1814,132 @@ export function buildSidebarRuntimeCode() {
         renderUsage();
       }
 
+      function clearUsageTipTimer() {
+        if (usageTipTimer !== null) {
+          clearTimeout(usageTipTimer);
+          usageTipTimer = null;
+        }
+        usageTipPending = null;
+      }
+      function hideUsageTip() {
+        clearUsageTipTimer();
+        if (usageTipTarget) {
+          usageTipTarget.removeAttribute('data-tip-active');
+          usageTipTarget = null;
+        }
+        const tip = q('#usage-tooltip');
+        if (tip) tip.hidden = true;
+      }
+      function positionUsageTip(target, tip) {
+        const anchor = target.getBoundingClientRect();
+        const box = tip.getBoundingClientRect();
+        const pad = 8, gap = 8;
+        const vw = window.innerWidth || 320;
+        const vh = window.innerHeight || 500;
+        let top = anchor.top - box.height - gap;
+        if (top < pad && anchor.bottom + gap + box.height <= vh - pad) top = anchor.bottom + gap;
+        top = Math.max(pad, Math.min(vh - box.height - pad, top));
+        let left = anchor.left + anchor.width / 2 - box.width / 2;
+        left = Math.max(pad, Math.min(vw - box.width - pad, left));
+        tip.style.left = Math.round(left) + 'px';
+        tip.style.top = Math.round(top) + 'px';
+      }
+      function showUsageTip(target) {
+        const usageUI = globalThis.__t3CapsuleUsageUI;
+        const tip = q('#usage-tooltip');
+        if (!tip || !usageUI?.tooltipHtml) return;
+        const raw = target.getAttribute('data-usage-tip');
+        if (!raw) { hideUsageTip(); return; }
+        if (usageTipTarget !== target) {
+          if (usageTipTarget) usageTipTarget.removeAttribute('data-tip-active');
+          usageTipTarget = target;
+          target.setAttribute('data-tip-active', '');
+          tip.innerHTML = usageUI.tooltipHtml(raw);
+        }
+        tip.hidden = false;
+        positionUsageTip(target, tip);
+      }
+      function scheduleUsageTip(target) {
+        if (state.prefs?.usageTooltipDelay !== true) {
+          clearUsageTipTimer();
+          showUsageTip(target);
+          return;
+        }
+        const tip = q('#usage-tooltip');
+        if (target === usageTipTarget && tip && !tip.hidden) {
+          positionUsageTip(target, tip);
+          return;
+        }
+        if (target === usageTipPending) return;
+        hideUsageTip();
+        usageTipPending = target;
+        usageTipTimer = setTimeout(() => {
+          usageTipTimer = null;
+          if (usageTipPending === target) {
+            usageTipPending = null;
+            showUsageTip(target);
+          }
+        }, 1000);
+      }
+      function positionUsageCalendar() {
+        const cal = q('#usage-calendar');
+        const anchor = q('[data-usage-calendar-toggle]');
+        if (!cal || cal.hidden || !anchor) return;
+        const rect = anchor.getBoundingClientRect();
+        const box = cal.getBoundingClientRect();
+        const pad = 8, gap = 6;
+        const vw = window.innerWidth || 320;
+        const vh = window.innerHeight || 500;
+        let top = rect.bottom + gap;
+        if (top + box.height > vh - pad && rect.top - gap - box.height >= pad) top = rect.top - box.height - gap;
+        top = Math.max(pad, Math.min(vh - box.height - pad, top));
+        let left = rect.left;
+        left = Math.max(pad, Math.min(vw - box.width - pad, left));
+        cal.style.left = Math.round(left) + 'px';
+        cal.style.top = Math.round(top) + 'px';
+      }
+      function renderUsageCalendar() {
+        const usageUI = globalThis.__t3CapsuleUsageUI;
+        const cal = q('#usage-calendar');
+        const prefs = state.prefs || {};
+        const showMod = prefs.showModelUsage !== false;
+        if (!cal || !usageUI?.calendarHtml) return;
+        if (!usageCalendarOpen || !usageData || !showMod || usagePeriod === 'month') {
+          cal.hidden = true;
+          return;
+        }
+        const today = usageUI.localDay(Date.now());
+        cal.innerHTML = usageUI.calendarHtml(usageData, {
+          today,
+          period: usagePeriod,
+          anchor: usageAnchor,
+          cursor: usageCalendarCursor,
+          language: prefs.language || 'en',
+        });
+        cal.hidden = false;
+        positionUsageCalendar();
+      }
+      function closeUsageCalendar({ redraw = true } = {}) {
+        if (!usageCalendarOpen) return;
+        usageCalendarOpen = false;
+        usageCalendarCursor = null;
+        const cal = q('#usage-calendar');
+        if (cal) cal.hidden = true;
+        if (redraw) renderUsage();
+      }
+      function openUsageCalendar() {
+        const usageUI = globalThis.__t3CapsuleUsageUI;
+        const prefs = state.prefs || {};
+        if (!usageData || prefs.showModelUsage === false || usagePeriod === 'month' || !usageUI) return;
+        hideUsageTip();
+        const today = usageUI.localDay(Date.now());
+        const effective = usageAnchor || today;
+        usageCalendarOpen = true;
+        usageCalendarCursor = usagePeriod === 'week' ? effective.slice(0, 4) : effective.slice(0, 7);
+        renderUsage();
+        renderUsageCalendar();
+      }
+
       function renderUsage() {
         const usageUI = globalThis.__t3CapsuleUsageUI;
         const prefs = state.prefs || {};
@@ -1665,19 +1949,36 @@ export function buildSidebarRuntimeCode() {
         if (!usageUI || !root) return;
         const showAct = prefs.showUsageActivity !== false;
         const showMod = prefs.showModelUsage !== false;
-        root.hidden = !showAct && !showMod;
+        const hidden = !showAct && !showMod;
+        if (root.hidden !== hidden) {
+          root.hidden = hidden;
+          if (hidden) { hideUsageTip(); closeUsageCalendar({ redraw: false }); }
+        }
         actEl.hidden = !showAct;
         modEl.hidden = !showMod;
-        if (root.hidden) return;
+        if (!showMod) closeUsageCalendar({ redraw: false });
+        if (hidden) return;
         const lang = prefs.language || 'en';
+        const today = usageUI.localDay(Date.now());
         if (showAct) {
-          const html = usageUI.activityHtml(usageData, { scale: usageScale, language: lang });
-          if (actEl.innerHTML !== html) actEl.innerHTML = html;
+          const actView = { today, scale: usageScale, language: lang };
+          const key = JSON.stringify([usageData, actView]);
+          if (key !== usageKeys.activity) {
+            usageKeys.activity = key;
+            hideUsageTip();
+            actEl.innerHTML = usageUI.activityHtml(usageData, actView);
+          }
         }
         if (showMod) {
-          const html = usageUI.modelsHtml(usageData, { period: usagePeriod, shift: usageShift, language: lang });
-          if (modEl.innerHTML !== html) modEl.innerHTML = html;
+          const modView = { today, period: usagePeriod, anchor: usageAnchor, calendarOpen: usageCalendarOpen, language: lang, showUnread: !showAct };
+          const key = JSON.stringify([usageData, modView]);
+          if (key !== usageKeys.models) {
+            usageKeys.models = key;
+            hideUsageTip();
+            modEl.innerHTML = usageUI.modelsHtml(usageData, modView);
+          }
         }
+        if (usageCalendarOpen) renderUsageCalendar();
       }
 
       function renderSettings() {
@@ -1730,15 +2031,39 @@ export function buildSidebarRuntimeCode() {
 
         const launchOptions = q('#setting-launch-options');
         if (launchOptions) launchOptions.hidden = prefs.launchPanel !== true;
-        const launchImgRow = q('[data-setting-card="launchImageWidth"]');
-        if (launchImgRow) launchImgRow.hidden = prefs.launchLayout === 'overlay';
-        const launchFadeRow = q('[data-setting-card="launchImageFade"]');
-        if (launchFadeRow) launchFadeRow.hidden = prefs.launchLayout === 'overlay';
-        const launchRemove = q('#setting-launch-wallpaper-remove');
-        if (launchRemove) launchRemove.hidden = prefs.launchWallpaper !== 'custom';
+        const launchInfoRow = q('[data-setting-card="launchInfoWidth"]');
+        if (launchInfoRow) launchInfoRow.hidden = prefs.launchArrangement === 'horizontal-fill' || (prefs.launchArrangement === 'horizontal-compact' && prefs.launchStyle !== 'split');
+        const launchEdgeRow = q('[data-setting-card="launchImageEdge"]');
+        if (launchEdgeRow) launchEdgeRow.hidden = prefs.launchStyle !== 'split';
+        const launchModelsStyleRow = q('[data-setting-card="launchModelsStyle"]');
+        if (launchModelsStyleRow) launchModelsStyleRow.hidden = prefs.launchShowModels === false;
+        const headerSelect = q('.settings select[name="launchHeaderStyle"]');
+        if (headerSelect) {
+          const isLeft = prefs.launchLayout === 'top-left' || prefs.launchLayout === 'bottom-left';
+          const isTop = prefs.launchLayout === 'top-left' || prefs.launchLayout === 'top-right';
+          const isSplitStyle = prefs.launchStyle === 'split';
+          const isVertical = prefs.launchArrangement === 'vertical';
+          const setOpt = (val, key) => {
+            const opt = headerSelect.querySelector('option[value="' + val + '"]');
+            if (opt && setDict[key]) opt.textContent = setDict[key];
+          };
+          setOpt('poster', isLeft && (isVertical || isSplitStyle) ? 'launchHeaderPosterTopRight' : 'launchHeaderPoster');
+          setOpt('poster-bottom', isLeft && (isVertical || isSplitStyle) ? 'launchHeaderPosterBottomRight' : 'launchHeaderPosterBottom');
+          const pillKey = isSplitStyle
+            ? 'launchHeaderInfoTop'
+            : (isLeft ? (isTop ? 'launchHeaderPillTopLeft' : 'launchHeaderPill') : (isTop ? 'launchHeaderPillTopRight' : 'launchHeaderPillBottomRight'));
+          setOpt('pill', pillKey);
+        }
+        const launchCropBtn = q('#setting-launch-wallpaper-crop');
+        const itemsList = Array.isArray(launchGalleryItems) ? launchGalleryItems : [];
+        const activeGalleryItem = itemsList.find(item => item.id === prefs.launchWallpaper || (prefs.launchWallpaper === 'custom' && item === itemsList[0]));
+        if (launchCropBtn) launchCropBtn.hidden = !prefs.launchWallpaper || prefs.launchWallpaper === 'none' || activeGalleryItem?.kind === 'html';
+        renderLaunchGallery?.();
+        if (prefs.launchPanel === true && !launchGalleryLoaded && state.bridgePort > 0) void loadLaunchGallery?.();
         const launchGreet = q('.settings textarea[name="launchGreeting"]');
         if (launchGreet) {
           launchGreet.placeholder = setDict.launchGreetingHint || '';
+          launchGreet.setAttribute('aria-label', setDict.launchGreeting || 'Greeting');
           if (shadowRoot.activeElement !== launchGreet) launchGreet.value = String(prefs.launchGreeting || '');
         }
 
@@ -2084,6 +2409,10 @@ export function buildSidebarRuntimeCode() {
           q(paneSel).hidden = !active;
         }
         renderAll();
+        if (view !== 'stats') {
+          hideUsageTip();
+          closeUsageCalendar({ redraw: false });
+        }
         callbacks.onViewChange?.(view);
       }
 
@@ -2144,8 +2473,13 @@ export function buildSidebarRuntimeCode() {
         });
         const data = await res.json();
         if (!res.ok || data.error) throw new Error(data.error || 'failed');
+        if (Array.isArray(data.items)) {
+          launchGalleryItems = data.items;
+          launchGalleryLoaded = true;
+        }
         state.prefs = { ...(state.prefs || {}), ...(data.config || data) };
         renderAll();
+        return data;
       }
 
       const applyCustomFontInputs = () => {
@@ -2177,24 +2511,233 @@ export function buildSidebarRuntimeCode() {
 
       const launchFile = q('#setting-launch-wallpaper-file');
       const launchNote = q('#setting-launch-wallpaper-note');
+      const launchGrid = q('#launch-wallpaper-grid');
+      const escWp = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const setLaunchNote = (msg, isErr) => {
         if (!launchNote) return;
         launchNote.dataset.error = isErr ? 'true' : 'false';
         launchNote.textContent = msg || '';
         launchNote.hidden = !msg;
       };
+      function renderLaunchGallery() {
+        const gridEl = q('#launch-wallpaper-grid');
+        const itemsList = Array.isArray(launchGalleryItems) ? launchGalleryItems : [];
+        if (!gridEl) return;
+        if (!itemsList.length) {
+          gridEl.hidden = true;
+          gridEl.innerHTML = '';
+          return;
+        }
+        gridEl.hidden = false;
+        const prefs = state.prefs || {};
+        const setDict = SIDEBAR_DICT[prefs.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
+        const activeId = prefs.launchWallpaper === 'custom' ? (itemsList[0]?.id || 'none') : (prefs.launchWallpaper || 'none');
+        const noneLabel = escWp(setDict.launchWallpaperNone || 'None');
+        const removeLabel = escWp(setDict.launchWallpaperRemove || 'Remove');
+        let html = '<button type="button" class="pv-wp-tile is-none' + (activeId === 'none' ? ' active' : '') + '" data-wp-select="none">' + noneLabel + '</button>';
+        for (const item of itemsList) {
+          const isActive = item.id === activeId;
+          const safeId = escWp(item.id);
+          const safeName = escWp(item.name || item.id);
+          const body = item.kind === 'html'
+            ? '<span class="pv-wp-badge">H5</span><span class="pv-wp-name">' + safeName + '</span>'
+            : (item.thumb ? '<img class="pv-wp-thumb" src="' + item.thumb + '" alt="' + safeName + '" />' : '<span class="pv-wp-name">' + safeName + '</span>');
+          html += '<div class="pv-wp-tile' + (item.kind === 'html' ? ' is-html' : '') + (isActive ? ' active' : '') + '" role="button" tabindex="0" title="' + safeName + '" data-wp-select="' + safeId + '">'
+            + body
+            + '<button type="button" class="pv-wp-del" data-wp-remove="' + safeId + '" aria-label="' + removeLabel + '" title="' + removeLabel + '">×</button>'
+            + '</div>';
+        }
+        gridEl.innerHTML = html;
+        const launchCropBtn = q('#setting-launch-wallpaper-crop');
+        const activeItem = itemsList.find(item => item.id === activeId);
+        if (launchCropBtn) launchCropBtn.hidden = activeId === 'none' || !activeItem || activeItem.kind === 'html';
+      }
+      async function loadLaunchGallery() {
+        if (!(state.bridgePort > 0)) return;
+        launchGalleryLoaded = true;
+        try {
+          const res = await fetch('http://127.0.0.1:' + state.bridgePort + '/api/launch-wallpaper', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'list' }),
+          });
+          const data = await res?.json();
+          if (Array.isArray(data?.items)) {
+            launchGalleryItems = data.items;
+            renderLaunchGallery();
+          }
+        } catch { launchGalleryLoaded = false; }
+      }
+      if (state.prefs?.launchPanel === true && !launchGalleryLoaded && state.bridgePort > 0) void loadLaunchGallery();
+      async function postLaunchWallpaper(body, openCropAfter = false) {
+        const sDict = SIDEBAR_DICT[state.prefs?.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
+        try {
+          const data = await postMediaApi('/api/launch-wallpaper', body);
+          setLaunchNote('', false);
+          if (openCropAfter && body?.dataUrl && data?.item?.kind === 'image') openCropModal(body.dataUrl, data.item.id);
+        } catch (err) {
+          const code = err?.message || '';
+          const errKey = code === 'limit' ? 'launchWallpaperLimit' : (code === 'size' || code === 'type' ? 'launchWallpaperUnreadable' : 'launchWallpaperFailed');
+          setLaunchNote(sDict[errKey] || 'Failed', true);
+        }
+      }
+      launchGrid?.addEventListener('click', event => {
+        const del = event.target?.closest?.('[data-wp-remove]');
+        if (del) {
+          event.stopPropagation();
+          void postLaunchWallpaper({ action: 'remove', id: del.dataset.wpRemove });
+          return;
+        }
+        const tile = event.target?.closest?.('[data-wp-select]');
+        if (tile) void postLaunchWallpaper({ action: 'select', id: tile.dataset.wpSelect });
+      });
+      launchGrid?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const tile = event.target?.closest?.('[data-wp-select]');
+        if (!tile || event.target?.closest?.('[data-wp-remove]')) return;
+        event.preventDefault();
+        void postLaunchWallpaper({ action: 'select', id: tile.dataset.wpSelect });
+      });
       launchFile?.addEventListener('change', () => {
         const file = launchFile.files?.[0];
         launchFile.value = '';
         if (!file) return;
         const sDict = SIDEBAR_DICT[state.prefs?.settingsLanguage] || SIDEBAR_DICT['zh-CN'];
         setLaunchNote('', false);
-        void shrinkImage(file, 1600)
-          .then(dataUrl => postMediaApi('/api/launch-wallpaper', { dataUrl }))
-          .catch(() => setLaunchNote(sDict.launchWallpaperFailed || 'Failed', true));
+        const isHtmlFile = /\\.html?$/i.test(file.name || '') || file.type === 'text/html';
+        if (isHtmlFile) {
+          void file.text().then(html => postLaunchWallpaper({ action: 'add', html, name: file.name }), () => setLaunchNote(sDict.launchWallpaperUnreadable || 'Failed', true));
+          return;
+        }
+        void Promise.all([shrinkImage(file, 1600), shrinkImage(file, 200)])
+          .then(([dataUrl, thumb]) => postLaunchWallpaper({ action: 'add', dataUrl, thumb, name: file.name }, true), () => setLaunchNote(sDict.launchWallpaperUnreadable || 'Failed', true));
       });
-      q('#setting-launch-wallpaper-remove')?.addEventListener('click', () => {
-        void postMediaApi('/api/launch-wallpaper', { remove: true }).catch(() => {});
+      // Interactive pan & zoom framing modal for image wallpapers.
+      const cropModal = q('#launch-crop-modal');
+      const cropFrame = q('#launch-crop-frame');
+      const cropPic = q('#launch-crop-pic');
+      const cropSafe = q('#launch-crop-safe');
+      const cropZoom = q('#launch-crop-zoom');
+      const cropPct = q('#launch-crop-pct');
+      const cropState = { id: '', fx: 50, fy: 20, zoom: 100, natW: 16, natH: 9, dragging: false, startX: 0, startY: 0, startFx: 50, startFy: 20 };
+      function updateCropPreview() {
+        if (!cropPic) return;
+        const z = cropState.zoom / 100;
+        cropPic.style.backgroundPosition = cropState.fx.toFixed(2) + '% ' + cropState.fy.toFixed(2) + '%';
+        cropPic.style.transform = 'scale(' + z.toFixed(3) + ')';
+        cropPic.style.transformOrigin = cropState.fx.toFixed(2) + '% ' + cropState.fy.toFixed(2) + '%';
+        if (cropZoom) cropZoom.value = String(Math.round(cropState.zoom));
+        if (cropPct) cropPct.textContent = Math.round(cropState.zoom) + '%';
+      }
+      function openCropModal(dataUrl, id = '') {
+        if (!cropModal || !cropFrame || !cropPic || !dataUrl) return;
+        const prefs = state.prefs || {};
+        const cardW = Number(prefs.launchPanelWidth) || 780;
+        const cardH = Number(prefs.launchPanelHeight) || 380;
+        const infoShare = (Number(prefs.launchInfoWidth) || 60) / 100;
+        const imgShare = 1 - infoShare;
+        const isOverlay = prefs.launchStyle !== 'split';
+        const layout = prefs.launchLayout || 'bottom-right';
+        const arr = prefs.launchArrangement || 'horizontal-fill';
+        const isLeft = layout === 'top-left' || layout === 'bottom-left';
+        const isTop = layout === 'top-left' || layout === 'top-right';
+        let aspect = cardW / cardH;
+        if (!isOverlay) {
+          aspect = arr === 'horizontal-fill' ? (cardW / Math.max(150, cardH * 0.45)) : ((cardW * imgShare) / cardH);
+        }
+        cropFrame.style.aspectRatio = aspect.toFixed(3);
+        cropFrame.style.width = aspect < 1 ? Math.round(Math.min(330, 240 * aspect)) + 'px' : '100%';
+        if (cropSafe) {
+          if (isOverlay) {
+            cropSafe.hidden = false;
+            if (arr === 'horizontal-fill') {
+              cropSafe.style.cssText = isTop ? 'left:8px;right:8px;top:8px;height:38%;bottom:auto;width:auto' : 'left:8px;right:8px;bottom:8px;height:38%;top:auto;width:auto';
+            } else if (arr === 'horizontal-compact') {
+              cropSafe.style.cssText = (isLeft ? 'left:8px;right:auto;' : 'right:8px;left:auto;') + (isTop ? 'top:8px;bottom:auto;' : 'bottom:8px;top:auto;') + 'width:62%;height:36%';
+            } else {
+              cropSafe.style.cssText = (isLeft ? 'left:8px;right:auto;' : 'right:8px;left:auto;') + (isTop ? 'top:8px;bottom:auto;' : 'bottom:8px;top:auto;') + 'width:' + Math.round(infoShare * 92) + '%;height:56%';
+            }
+          } else {
+            cropSafe.hidden = true;
+          }
+        }
+        cropState.id = id || prefs.launchWallpaper || '';
+        cropState.fx = Number.isFinite(prefs.launchFocusX) ? prefs.launchFocusX : 50;
+        cropState.fy = Number.isFinite(prefs.launchFocusY) ? prefs.launchFocusY : 20;
+        cropState.zoom = Number.isFinite(prefs.launchImageZoom) ? prefs.launchImageZoom : 100;
+        cropPic.style.backgroundImage = 'url(' + dataUrl + ')';
+        const probe = new Image();
+        probe.onload = () => { cropState.natW = probe.naturalWidth || 16; cropState.natH = probe.naturalHeight || 9; };
+        probe.src = dataUrl;
+        updateCropPreview();
+        cropModal.hidden = false;
+      }
+      function closeCropModal() { if (cropModal) cropModal.hidden = true; cropState.dragging = false; cropFrame?.classList?.remove('dragging'); }
+      q('#setting-launch-wallpaper-crop')?.addEventListener('click', async () => {
+        if (!(state.bridgePort > 0)) return;
+        try {
+          const res = await fetch('http://127.0.0.1:' + state.bridgePort + '/api/launch-wallpaper', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'read' }),
+          });
+          const data = await res?.json();
+          if (data?.dataUrl && data?.kind === 'image') openCropModal(data.dataUrl, data.id);
+        } catch {}
+      });
+      cropFrame?.addEventListener('pointerdown', event => {
+        cropState.dragging = true;
+        cropState.startX = event.clientX;
+        cropState.startY = event.clientY;
+        cropState.startFx = cropState.fx;
+        cropState.startFy = cropState.fy;
+        cropFrame.classList?.add('dragging');
+        cropFrame.setPointerCapture?.(event.pointerId);
+      });
+      cropFrame?.addEventListener('pointermove', event => {
+        if (!cropState.dragging) return;
+        const rect = cropFrame.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const natRatio = cropState.natW / cropState.natH;
+        const boxRatio = rect.width / rect.height;
+        const covW = natRatio > boxRatio ? rect.height * natRatio : rect.width;
+        const covH = natRatio > boxRatio ? rect.height : rect.width / natRatio;
+        const z = cropState.zoom / 100;
+        const overX = Math.max(0, covW * z - rect.width);
+        const overY = Math.max(0, covH * z - rect.height);
+        const dx = event.clientX - cropState.startX;
+        const dy = event.clientY - cropState.startY;
+        if (overX > 1) cropState.fx = Math.max(0, Math.min(100, cropState.startFx - (dx / overX) * 100));
+        if (overY > 1) cropState.fy = Math.max(0, Math.min(100, cropState.startFy - (dy / overY) * 100));
+        updateCropPreview();
+      });
+      const endCropDrag = () => { cropState.dragging = false; cropFrame?.classList?.remove('dragging'); };
+      cropFrame?.addEventListener('pointerup', endCropDrag);
+      cropFrame?.addEventListener('pointercancel', endCropDrag);
+      cropFrame?.addEventListener('wheel', event => {
+        event.preventDefault();
+        cropState.zoom = Math.max(100, Math.min(300, cropState.zoom - Math.sign(event.deltaY) * 10));
+        updateCropPreview();
+      }, { passive: false });
+      cropZoom?.addEventListener('input', () => {
+        cropState.zoom = Math.max(100, Math.min(300, Number(cropZoom.value) || 100));
+        updateCropPreview();
+      });
+      q('#launch-crop-reset')?.addEventListener('click', () => {
+        cropState.fx = 50; cropState.fy = 20; cropState.zoom = 100;
+        updateCropPreview();
+      });
+      q('#launch-crop-cancel')?.addEventListener('click', closeCropModal);
+      cropModal?.addEventListener('click', event => { if (event.target === cropModal) closeCropModal(); });
+      q('#launch-crop-save')?.addEventListener('click', () => {
+        closeCropModal();
+        void postLaunchWallpaper({
+          action: 'crop',
+          id: cropState.id,
+          focusX: Math.round(cropState.fx),
+          focusY: Math.round(cropState.fy),
+          zoom: Math.round(cropState.zoom),
+        });
       });
 
       for (const inp of qa('[data-pet-file]')) {
@@ -2224,7 +2767,97 @@ export function buildSidebarRuntimeCode() {
         });
       }
 
+      const usageCalendarEl = q('#usage-calendar');
+      usageCalendarEl?.addEventListener('click', event => {
+        event.stopPropagation?.();
+        const usageUI = globalThis.__t3CapsuleUsageUI;
+        const control = event.target?.closest?.('[data-usage-cal-nav], [data-usage-cal-pick], [data-usage-cal-today]');
+        if (!control || control.disabled || !usageUI) return;
+        const today = usageUI.localDay(Date.now());
+        const earliest = (usageData?.days || []).find(d => d?.date && d.date <= today)?.date || '2000-01-01';
+        if (control.dataset.usageCalNav) {
+          const delta = Number(control.dataset.usageCalNav) || 0;
+          if (usagePeriod === 'week') {
+            const maxYear = Number(today.slice(0, 4));
+            const minYear = Math.min(maxYear, Number(earliest.slice(0, 4)));
+            const cur = Number(String(usageCalendarCursor || (usageAnchor || today).slice(0, 4)).slice(0, 4));
+            usageCalendarCursor = String(Math.max(minYear, Math.min(maxYear, cur + delta)));
+          } else {
+            const maxYm = today.slice(0, 7);
+            const minYm = earliest.slice(0, 7) < maxYm ? earliest.slice(0, 7) : maxYm;
+            const cur = usageCalendarCursor || (usageAnchor || today).slice(0, 7);
+            const next = usageUI.addMonths(cur, delta);
+            usageCalendarCursor = next > maxYm ? maxYm : next < minYm ? minYm : next;
+          }
+          renderUsageCalendar();
+          return;
+        }
+        if (control.dataset.usageCalPick) {
+          const picked = control.dataset.usageCalPick;
+          usageAnchor = picked >= today ? null : picked;
+          closeUsageCalendar({ redraw: false });
+          renderUsage();
+          q('[data-usage-calendar-toggle]')?.focus();
+          return;
+        }
+        if ('usageCalToday' in control.dataset) {
+          usageAnchor = null;
+          closeUsageCalendar({ redraw: false });
+          renderUsage();
+          q('[data-usage-calendar-toggle]')?.focus();
+        }
+      });
+      const usageRootEl = q('#usage-root');
+      usageRootEl?.addEventListener('pointerover', event => {
+        const target = event.target?.closest?.('[data-usage-tip]');
+        if (target) scheduleUsageTip(target);
+        else hideUsageTip();
+      });
+      usageRootEl?.addEventListener('pointerleave', hideUsageTip);
+      usageRootEl?.addEventListener('focusin', event => {
+        const target = event.target?.closest?.('[data-usage-tip]');
+        if (target) {
+          clearUsageTipTimer();
+          showUsageTip(target);
+        }
+      });
+      usageRootEl?.addEventListener('focusout', hideUsageTip);
+      const onGlobalScroll = event => {
+        hideUsageTip();
+        if (usageCalendarOpen && !event?.target?.closest?.('#usage-calendar')) closeUsageCalendar();
+      };
+      const onGlobalResize = () => {
+        hideUsageTip();
+        if (usageCalendarOpen) positionUsageCalendar();
+      };
+      const onDocClick = event => {
+        if (!usageCalendarOpen) return;
+        const path = event?.composedPath?.();
+        if (path && usageCalendarEl && path.includes(usageCalendarEl)) return;
+        if (event?.target?.closest?.('#usage-calendar, [data-usage-calendar-toggle]')) return;
+        closeUsageCalendar();
+      };
+      const onDocKeyDown = event => {
+        if (event?.key !== 'Escape') return;
+        if (cropModal && !cropModal.hidden) { closeCropModal(); return; }
+        if (usageCalendarOpen) {
+          closeUsageCalendar();
+          q('[data-usage-calendar-toggle]')?.focus();
+        }
+      };
+      rootEl.addEventListener('scroll', onGlobalScroll, { passive: true, capture: true });
+      window.addEventListener('scroll', onGlobalScroll, { passive: true, capture: true });
+      window.addEventListener('resize', onGlobalResize);
+      document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onDocKeyDown);
+
       rootEl.addEventListener('click', e => {
+        const retryBtn = e.target.closest('[data-quota-retry]');
+        if (retryBtn) {
+          e.stopPropagation();
+          callbacks.onManualQuotaRefresh?.();
+          return;
+        }
         const fontPresetBtn = e.target.closest('[data-font-family-preset]');
         if (fontPresetBtn) {
           commitSetting({ fontFamily: fontPresetBtn.dataset.fontFamilyPreset });
@@ -2240,6 +2873,13 @@ export function buildSidebarRuntimeCode() {
           applyCustomFontInputs();
           return;
         }
+        const calToggleBtn = e.target.closest('[data-usage-calendar-toggle]');
+        if (calToggleBtn) {
+          e.stopPropagation?.();
+          if (usageCalendarOpen) closeUsageCalendar();
+          else openUsageCalendar();
+          return;
+        }
         const scaleBtn = e.target.closest('[data-usage-scale]');
         if (scaleBtn) {
           usageScale = scaleBtn.dataset.usageScale === 'week' ? 'week' : 'day';
@@ -2250,15 +2890,22 @@ export function buildSidebarRuntimeCode() {
         const periodBtn = e.target.closest('[data-usage-period]');
         if (periodBtn) {
           usagePeriod = periodBtn.dataset.usagePeriod;
-          usageShift = 0;
+          usageAnchor = null;
+          closeUsageCalendar({ redraw: false });
           try { localStorage.setItem('t3Capsule.usagePeriod', usagePeriod); } catch {}
           renderUsage();
           return;
         }
         const shiftBtn = e.target.closest('[data-usage-shift]');
         if (shiftBtn && !shiftBtn.disabled) {
-          usageShift = Math.min(0, usageShift + Number(shiftBtn.dataset.usageShift || 0));
-          renderUsage();
+          const usageUI = globalThis.__t3CapsuleUsageUI;
+          if (usageUI) {
+            const today = usageUI.localDay(Date.now());
+            const next = usageUI.stepAnchor(usageAnchor || today, usagePeriod, Number(shiftBtn.dataset.usageShift || 0), today);
+            usageAnchor = next >= today ? null : next;
+            closeUsageCalendar({ redraw: false });
+            renderUsage();
+          }
           return;
         }
         const pick = e.target.closest('[data-pick-setting]');
@@ -2334,7 +2981,16 @@ export function buildSidebarRuntimeCode() {
           const max = Number(input.max || 2000);
           if (Number.isFinite(n)) commitSetting({ [input.name]: Math.max(min, Math.min(max, n)) });
         } else if (input.tagName === 'SELECT') {
-          commitSetting({ [input.name]: input.value });
+          const patch = { [input.name]: input.value };
+          if (input.name === 'launchArrangement' || input.name === 'launchStyle') {
+            const prefs = state.prefs || {};
+            const wasVertOverlay = prefs.launchArrangement === 'vertical' && prefs.launchStyle !== 'split';
+            const nextArr = input.name === 'launchArrangement' ? input.value : prefs.launchArrangement;
+            const nextStyle = input.name === 'launchStyle' ? input.value : prefs.launchStyle;
+            const isVertOverlay = nextArr === 'vertical' && nextStyle !== 'split';
+            if (isVertOverlay && !wasVertOverlay) patch.launchInfoWidth = 24;
+          }
+          commitSetting(patch);
         } else if (input.tagName === 'TEXTAREA') {
           commitSetting({ [input.name]: String(input.value || '').trim().slice(0, 200) });
         }
@@ -2383,6 +3039,12 @@ export function buildSidebarRuntimeCode() {
           if (view === 'stats') renderUsage();
         },
         dispose() {
+          clearUsageTipTimer();
+          rootEl.removeEventListener('scroll', onGlobalScroll, { capture: true });
+          window.removeEventListener('scroll', onGlobalScroll, { capture: true });
+          window.removeEventListener('resize', onGlobalResize);
+          document.removeEventListener('click', onDocClick);
+          document.removeEventListener('keydown', onDocKeyDown);
           document.removeEventListener?.('visibilitychange', syncFxActive);
           fxPreview.setActive(false);
           styleEl.remove();

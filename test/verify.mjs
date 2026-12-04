@@ -20,8 +20,11 @@ import { createT3ComposerPicker } from '../src/composer_picker.mjs';
 import { desktopPetTurnState, isConversationId, isProjectId } from '../src/desktop_pet.mjs';
 import { classifyRequestError, visibleLocalRequestError } from '../src/errors.mjs';
 import { acquireSingleInstanceLock, createAutoCompactController, filterUiSettingsPatch, sanitizePublicSettings, startHttpBridge, FLAGLESS_RESTART_WINDOW_MS, RESTART_COOLDOWN_MS, SHORTCUT_RECHECK_MS } from '../src/injector.mjs';
-import { buildPetView, createPetImageStore, petSignature } from '../src/input_pet.mjs';
+import { buildPetView, createPetImageStore, INPUT_PET_CSS, petSignature } from '../src/input_pet.mjs';
 import {
+  HTML_WALLPAPER_MAX_BYTES,
+  LAUNCH_PANEL_CSS,
+  WALLPAPER_MAX_ITEMS,
   buildLaunchView,
   createWallpaperStore,
   launchGreeting,
@@ -31,6 +34,8 @@ import {
 } from '../src/launch_panel.mjs';
 import { summarizeConversationSpeed, summarizeGeneration, summarizeTurnQueue } from '../src/metrics.mjs';
 import { createMotionThemes } from '../src/motion_themes.mjs';
+import { classifyQuotaFailure, createQuotaScheduler } from '../src/quota_scheduler.mjs';
+import { SIDEBAR_HTML } from '../src/sidebar_ui.mjs';
 import { createSqliteSnapshotCache, sqlitePairStamp } from '../src/sqlite_cache.mjs';
 import {
   DEFAULT_CONFIG,
@@ -63,7 +68,7 @@ import {
 } from '../src/t3_adapter.mjs';
 import { checkUpstream } from '../scripts/check-upstream.mjs';
 import { classifyModelPool, inspectThread, readLatestT3TurnError, readThreadTimeline, resolveThreadMapping } from '../src/telemetry.mjs';
-import { createNodeUsagePresentation, createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
+import { buildUsageUiCode, createNodeUsagePresentation, createUsageHistory, summarizeUsage } from '../src/usage_history.mjs';
 
 const SAMPLE_THREAD_ID = process.env.T3_CAPSULE_TEST_THREAD_ID || '';
 const TMP_ROOT = join(resolvePackageRoot(), '.tmp-test');
@@ -870,8 +875,8 @@ try {
   }
 
   const bundle = buildRuntimeBundle(Date.now());
-  assert.equal(UI_VERSION, 22);
-  assert.equal(bundle.version, 22);
+  assert.equal(UI_VERSION, 23);
+  assert.equal(bundle.version, 23);
   assert.ok(bundle.code.includes('summaryPctText') && bundle.code.includes('compactedNextTurn'), 'Runtime bundle must include post-compaction summary formatting');
   assert.ok(
     T3_DOM_SELECTORS.modelTriggerIcon?.length > 0 &&
@@ -1464,7 +1469,7 @@ try {
           ok: true,
           status: 200,
           async json() {
-            return { tag_name: 'v1.6.2', name: 'v1.6.2', published_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.2' };
+            return { tag_name: 'v1.6.7', name: 'v1.6.7', published_at: '2026-12-04T04:12:07Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.7' };
           },
         };
       }
@@ -1480,7 +1485,7 @@ try {
     assert.equal(upOk.ok, true);
     assert.equal(upOk.upToDate, true);
     assert.equal(upOk.aheadBy, 0);
-    assert.equal(upOk.latestTag, 'v1.6.2');
+    assert.equal(upOk.latestTag, 'v1.6.7');
 
     const mockBehindFetch = async url => {
       if (url.includes('/releases/latest')) {
@@ -1488,7 +1493,7 @@ try {
           ok: true,
           status: 200,
           async json() {
-            return { tag_name: 'v1.6.3', name: 'v1.6.3', published_at: '2026-12-02T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.3' };
+            return { tag_name: 'v1.6.8', name: 'v1.6.8', published_at: '2026-12-05T00:00:00Z', html_url: 'https://github.com/Lumidarin/agy-capsule/releases/tag/v1.6.8' };
           },
         };
       }
@@ -1499,8 +1504,8 @@ try {
           return {
             ahead_by: 2,
             commits: [
-              { sha: 'aaaaaaa1111111', commit: { message: 'fix: minor tweak', committer: { date: '2026-12-01T00:00:00Z' } }, html_url: 'https://example.com/1' },
-              { sha: 'bbbbbbb2222222', commit: { message: 'chore: release 1.6.3\n\nnotes', committer: { date: '2026-12-02T00:00:00Z' } }, html_url: 'https://example.com/2' },
+              { sha: 'aaaaaaa1111111', commit: { message: 'fix: minor tweak', committer: { date: '2026-12-04T05:00:00Z' } }, html_url: 'https://example.com/1' },
+              { sha: 'bbbbbbb2222222', commit: { message: 'chore: release 1.6.8\n\nnotes', committer: { date: '2026-12-05T00:00:00Z' } }, html_url: 'https://example.com/2' },
             ],
           };
         },
@@ -1510,10 +1515,10 @@ try {
     assert.equal(upBehind.ok, true);
     assert.equal(upBehind.upToDate, false);
     assert.equal(upBehind.aheadBy, 2);
-    assert.equal(upBehind.latestTag, 'v1.6.3');
+    assert.equal(upBehind.latestTag, 'v1.6.8');
     assert.equal(upBehind.latestSha, 'bbbbbbb2222222');
     assert.equal(upBehind.commits.length, 2);
-    assert.equal(upBehind.commits[1].message, 'chore: release 1.6.3');
+    assert.equal(upBehind.commits[1].message, 'chore: release 1.6.8');
 
     const upFail = await checkUpstream({
       fetchImpl: async () => { throw new Error('offline'); },
@@ -1626,7 +1631,7 @@ try {
     assert.equal(v162Cfg.contextWarnPct, 90);
     assert.equal(v162Cfg.contextCriticalPct, 91);
     assert.equal(v162Cfg.customLatinFont, 'Inter color:red');
-    assert.equal(v162Cfg.launchLayout, 'overlay');
+    assert.equal(v162Cfg.launchLayout, 'bottom-right');
     assert.equal(v162Cfg.themeColor, 'teal');
     assert.equal(v162Cfg.hoverModelMenu, true);
 
@@ -1829,6 +1834,292 @@ try {
     }
 
     console.log('[PASS] agy-capsule v1.6.2 parity suite (WAL/SHM stamp, speed avg/std, timeline, bubble colors, launch panel, pets, bridge) verified');
+  }
+
+  // 11. agy-capsule v1.6.3 - v1.6.7 parity suite (quota scheduler, tooltips, calendar, gallery, crop, z-index, UI v23)
+  {
+    // 11a. classifyQuotaFailure & createQuotaScheduler
+    assert.equal(classifyQuotaFailure({ status: 429 }), 'rate_limited');
+    assert.equal(classifyQuotaFailure({ status: 403 }), 'rate_limited');
+    assert.equal(classifyQuotaFailure({ body: { error: { status: 'RESOURCE_EXHAUSTED' } } }), 'rate_limited');
+    assert.equal(classifyQuotaFailure({ error: { message: 'HTTP 429 Too Many Requests' } }), 'rate_limited');
+    assert.equal(classifyQuotaFailure({ status: 502, error: { message: 'bad gateway' } }), 'transient');
+
+    let fakeNow = 1_800_000_000_000;
+    let nextTimerId = 1;
+    const timers = new Map();
+    const fakeSetTimer = (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, at: fakeNow + ms });
+      return id;
+    };
+    const fakeClearTimer = id => { timers.delete(id); };
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+    const runDueTimers = async () => {
+      await flushMicrotasks();
+      while (true) {
+        const due = [...timers.entries()].filter(([, t]) => t.at <= fakeNow).sort((a, b) => a[1].at - b[1].at);
+        if (!due.length) break;
+        const [id, t] = due[0];
+        timers.delete(id);
+        await t.fn();
+        await flushMicrotasks();
+      }
+    };
+
+    let fetchMode = { ok: true };
+    let fetchCount = 0;
+    const sched = createQuotaScheduler({
+      initialActive: false,
+      now: () => fakeNow,
+      random: () => 0.5,
+      setTimer: fakeSetTimer,
+      clearTimer: fakeClearTimer,
+      fetcher: async () => {
+        fetchCount++;
+        return fetchMode;
+      },
+    });
+    assert.equal(fetchCount, 0, 'inactive scheduler must not fetch');
+    assert.equal(timers.size, 0, 'inactive scheduler must schedule no timers');
+
+    sched.setActive(true);
+    await flushMicrotasks();
+    assert.equal(fetchCount, 1, 'activating with cold cache fetches immediately');
+    assert.equal(timers.size, 1, 'schedules fallback timer when active');
+
+    sched.setActive(false);
+    assert.equal(timers.size, 0, 'deactivating immediately cancels timers');
+
+    fakeNow += 10_000; // < 30s focus cooldown
+    sched.setActive(true);
+    await flushMicrotasks();
+    assert.equal(fetchCount, 1, 'reactivating within focusCooldownMs skips fetch');
+    assert.equal(timers.size, 1);
+
+    sched.notifyCompletion();
+    fakeNow += 2_000;
+    await runDueTimers();
+    assert.equal(fetchCount, 2, 'notifyCompletion fires fetch after completion delay');
+
+    // Rate-limit pauses for 15m; manual refresh clears pause
+    fetchMode = { ok: false, kind: 'rate_limited' };
+    fakeNow += 60_000;
+    await runDueTimers();
+    assert.equal(sched.getState().paused, true);
+    assert.equal(sched.getState().pausedReason, 'rate_limited');
+    const pausedCount = fetchCount;
+    sched.notifyCompletion();
+    fakeNow += 5_000;
+    await runDueTimers();
+    assert.equal(fetchCount, pausedCount, 'completion hooks do not fire while rate-limit paused');
+
+    fetchMode = { ok: true };
+    fakeNow += 2_000;
+    sched.requestManualRefresh();
+    await flushMicrotasks();
+    assert.equal(sched.getState().paused, false, 'manual refresh clears 403/429 pause');
+    assert.equal(fetchCount, pausedCount + 1);
+
+    // Transient error exponential backoff: 2m -> 5m -> 10m
+    fetchMode = { ok: false, kind: 'transient' };
+    fakeNow += 60_000;
+    await runDueTimers();
+    assert.equal(sched.getState().consecutiveErrors, 1);
+    assert.equal(sched.getState().nextDueAt - fakeNow, 2 * 60_000);
+    fakeNow += 2 * 60_000;
+    await runDueTimers();
+    assert.equal(sched.getState().consecutiveErrors, 2);
+    assert.equal(sched.getState().nextDueAt - fakeNow, 5 * 60_000);
+    sched.dispose();
+
+    // 11b. Usage tooltips, calendar picker & full-year label
+    const usageCtx = { globalThis: {} };
+    runInNewContext(buildUsageUiCode(), usageCtx);
+    const uUi = usageCtx.globalThis.__t3CapsuleUsageUI;
+    const sampleUsage = {
+      ready: true,
+      days: [
+        { date: '2025-02-10', requests: 2, uncached: 400, cacheRead: 600, cacheWrite: 0, output: 200, models: [{ name: 'Gemini 4 Neon', requests: 2, uncached: 400, cacheRead: 600, cacheWrite: 0, output: 200 }] },
+        { date: '2025-12-01', requests: 3, uncached: 500, cacheRead: 1500, cacheWrite: 100, output: 300, models: [{ name: 'Claude Opus 5.5', requests: 3, uncached: 500, cacheRead: 1500, cacheWrite: 100, output: 300 }] },
+      ],
+      undated: { requests: 0, uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    };
+    const actHtmlStr = uUi.activityHtml(sampleUsage, { today: '2025-12-04', language: 'en' });
+    assert.ok(actHtmlStr.includes('data-usage-tip="'), 'activityHtml must emit structured data-usage-tip payloads');
+    const modHtmlStr = uUi.modelsHtml(sampleUsage, { today: '2025-12-04', period: 'day', language: 'en' });
+    assert.ok(modHtmlStr.includes('data-usage-calendar-toggle'), 'modelsHtml day mode renders calendar toggle button');
+    const yearView = uUi.modelView(sampleUsage, { today: '2025-12-04', period: 'month' });
+    assert.equal(yearView.range, '2025', 'full calendar year month view uses YYYY label');
+    const calDay = uUi.calendarHtml(sampleUsage, { today: '2025-12-04', period: 'day', language: 'en' });
+    assert.ok(calDay.includes('data-usage-cal-pick="2025-12-01"'));
+    const calWeek = uUi.calendarHtml(sampleUsage, { today: '2025-12-04', period: 'week', language: 'en' });
+    assert.ok(calWeek.includes('usage-cal-months'));
+    assert.equal(uUi.calendarHtml(sampleUsage, { today: '2025-12-04', period: 'month', language: 'en' }), '');
+    const tipRendered = uUi.tooltipHtml(JSON.stringify({
+      title: '2025-12-01',
+      meta: '3 request(s)',
+      total: '2,400 tokens',
+      groups: [[{ label: 'Gemini', value: '1,200', color: '#388bfd' }, { label: 'Bad', value: '1', color: 'red;position:fixed' }]],
+      notes: ['Foot'],
+    }));
+    assert.ok(tipRendered.includes('background:#388bfd') && !tipRendered.includes('position:fixed'), 'tooltipHtml must sanitize unsafe dot colors');
+
+    // 11c. Wallpaper gallery (images + H5 live wallpaper), legacy migration, crop & z-index guards
+    assert.equal(HTML_WALLPAPER_MAX_BYTES, 15 * 1024 * 1024);
+    assert.equal(WALLPAPER_MAX_ITEMS, 30);
+    const minPngBuf11 = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    const minPng11 = 'data:image/png;base64,' + minPngBuf11.toString('base64');
+    const galDir = join(TMP_ROOT, 'wp-gallery');
+    mkdirSync(galDir, { recursive: true });
+    writeFileSync(join(galDir, 'launch-wallpaper.png'), minPngBuf11);
+    const galStore = createWallpaperStore(galDir);
+    const migratedList = galStore.list();
+    assert.equal(migratedList.length, 1);
+    assert.equal(migratedList[0].id, 'wp-legacy');
+    const addedHtml = galStore.add({ html: '<!doctype html><html><body><canvas id="c"></canvas></body></html>', name: 'argon.html' });
+    assert.equal(addedHtml.ok, true);
+    assert.equal(addedHtml.item.kind, 'html');
+    assert.equal(galStore.list().length, 2);
+    assert.ok(galStore.read(addedHtml.item.id)?.dataUrl.startsWith('data:text/html;base64,'));
+    galStore.updateMeta('wp-legacy', { focusX: 66, focusY: 33, zoom: 175 });
+    const croppedWp = galStore.read('wp-legacy');
+    assert.deepEqual([croppedWp.focusX, croppedWp.focusY, croppedWp.zoom], [66, 33, 175]);
+    galStore.remove('wp-legacy');
+    assert.deepEqual(galStore.list().map(i => i.id), [addedHtml.item.id]);
+    galStore.remove();
+    assert.deepEqual(galStore.list(), []);
+
+    // 11d. Config defaults & normalization for v1.6.7
+    assert.equal(DEFAULT_CONFIG.usageTooltipDelay, false);
+    assert.equal(DEFAULT_CONFIG.launchLayout, 'bottom-right');
+    assert.equal(DEFAULT_CONFIG.launchArrangement, 'horizontal-fill');
+    assert.equal(DEFAULT_CONFIG.launchStyle, 'split');
+    assert.equal(DEFAULT_CONFIG.launchHeaderStyle, 'poster');
+    assert.equal(DEFAULT_CONFIG.launchImageEdge, 'crisp');
+    assert.equal(DEFAULT_CONFIG.launchModelsStyle, 'vertical');
+    assert.equal(DEFAULT_CONFIG.launchInfoWidth, 60);
+    assert.equal(DEFAULT_CONFIG.launchFocusX, 50);
+    assert.equal(DEFAULT_CONFIG.launchImageZoom, 100);
+    const v167Cfg = normalizeConfig({
+      usageTooltipDelay: true,
+      launchLayout: 'top-left',
+      launchArrangement: 'vertical',
+      launchStyle: 'dock',
+      launchHeaderStyle: 'pill',
+      launchImageEdge: 'frame',
+      launchModelsStyle: 'horizontal',
+      launchWallpaper: addedHtml.item.id,
+      launchInfoWidth: 18,
+      launchFocusX: 80,
+      launchImageZoom: 250,
+      launchPanelWidth: 1440,
+      launchPanelHeight: 960,
+    });
+    assert.equal(v167Cfg.usageTooltipDelay, true);
+    assert.equal(v167Cfg.launchLayout, 'top-left');
+    assert.equal(v167Cfg.launchArrangement, 'vertical');
+    assert.equal(v167Cfg.launchStyle, 'dock');
+    assert.equal(v167Cfg.launchHeaderStyle, 'pill');
+    assert.equal(v167Cfg.launchImageEdge, 'frame');
+    assert.equal(v167Cfg.launchModelsStyle, 'horizontal');
+    assert.equal(v167Cfg.launchWallpaper, addedHtml.item.id);
+    assert.deepEqual([v167Cfg.launchInfoWidth, v167Cfg.launchFocusX, v167Cfg.launchImageZoom], [18, 80, 250]);
+
+    // 11e. z-index & DOM mount order guards + UI v23 presentation + sidebar DOM hooks
+    assert.match(INPUT_PET_CSS, /:host\{[^}]*z-index:0\b/, 'INPUT_PET_CSS keeps z-index:0 below slash popups');
+    assert.match(LAUNCH_PANEL_CSS, /:host\{[^}]*z-index:0\b/, 'LAUNCH_PANEL_CSS keeps z-index:0 below slash popups');
+    assert.equal(UI_VERSION, 23);
+    assert.ok(bundle.code.includes('scope.insertBefore(host, anchor'), 'launch panel mounts before composer anchor in DOM order');
+    assert.ok(bundle.code.includes('/api/quota/refresh'), 'bundle wires manual quota refresh endpoint');
+    assert.doesNotThrow(() => new Function(bundle.code), 'v23 runtime bundle must parse cleanly');
+
+    for (const id of ['usage-tooltip', 'usage-calendar', 'launch-wallpaper-grid', 'launch-crop-modal', 'opt-usage-tooltip-delay']) {
+      assert.ok(SIDEBAR_HTML.includes(`id="${id}"`), `SIDEBAR_HTML must contain #${id}`);
+    }
+    const uiCtx4 = { globalThis: {} };
+    runInNewContext(buildPresentationCode(), uiCtx4);
+    const ui4 = uiCtx4.globalThis.__t3CapsuleUI;
+    assert.ok(ui4.quotaStaleNote(1_800_000_000_000, { language: 'en' }, true).includes('Paused · click to retry'));
+    assert.ok(ui4.quotaStaleNote(1_800_000_000_000, { language: 'zh-CN' }, true).includes('已暂停 · 点击重试'));
+    const pausedView = ui4.computeView({
+      quota: { groups: mockGroups, at: 1_800_000_000_000, stale: true, paused: true },
+      prefs: { language: 'zh-CN' },
+    });
+    assert.equal(pausedView.quotaPaused, true);
+    assert.ok(pausedView.quotaStale.includes('已暂停 · 点击重试'));
+
+    // 11f. Managed createQuotaProvider + /api/quota/refresh + gallery HTTP endpoints
+    let quotaFetchCalls = 0;
+    const managedDir = join(TMP_ROOT, 'managed-quota');
+    mkdirSync(managedDir, { recursive: true });
+    const managedQuota = createQuotaProvider(
+      { enableAntigravityCdpBridge: true, enableAgyCliQuotaBridge: false, quotaStaleLimitSec: 180 },
+      join(managedDir, 'MissingPort'),
+      join(managedDir, 'cache.json'),
+      () => 1_800_000_000_000,
+      {
+        managed: true,
+        fetchCdp: async () => {
+          quotaFetchCalls++;
+          return { status: 'ok', emailHash: '', groups: mockGroups };
+        },
+      }
+    );
+    const q1 = await managedQuota.getQuota({ activeDriver: 'antigravity', antigravityInstanceCount: 1 });
+    assert.equal(q1.groups.length, 2);
+    assert.equal(quotaFetchCalls, 1, 'managed mode initializes once');
+    await managedQuota.getQuota({ activeDriver: 'antigravity', antigravityInstanceCount: 1 });
+    assert.equal(quotaFetchCalls, 1, 'managed getQuota reads memory without bypassing scheduler');
+
+    let manualRefreshCalls = 0;
+    const httpStore167 = createWallpaperStore(join(TMP_ROOT, 'http-gallery'));
+    const srv167 = startHttpBridge({
+      port: 0,
+      getStatus: () => ({ ok: true }),
+      getQuota: () => managedQuota.peekCached(),
+      onQuotaRefresh: () => { manualRefreshCalls++; },
+      onLaunchWallpaper: body => {
+        if (body?.action === 'list') return { items: httpStore167.list(), activeId: 'none' };
+        if (body?.action === 'remove') return httpStore167.remove(body.id);
+        if (body?.action === 'crop') return httpStore167.updateMeta(body.id, body);
+        const r = httpStore167.add({ dataUrl: body?.dataUrl, html: body?.html, name: body?.name });
+        return r.error ? r : { ok: true, item: r.item, items: httpStore167.list() };
+      },
+    });
+    await new Promise(resolve => srv167.once('listening', resolve));
+    const p167 = srv167.address().port;
+    try {
+      const rRefresh = await fetch(`http://127.0.0.1:${p167}/api/quota/refresh`, { method: 'POST' });
+      assert.equal(rRefresh.status, 200);
+      assert.equal(manualRefreshCalls, 1);
+
+      const rAdd = await fetch(`http://127.0.0.1:${p167}/api/launch-wallpaper`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add', dataUrl: minPng11, name: 'test.png' }),
+      });
+      assert.equal(rAdd.status, 200);
+      const addJson = await rAdd.json();
+      assert.equal(addJson.item.kind, 'image');
+
+      const rList = await fetch(`http://127.0.0.1:${p167}/api/launch-wallpaper`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list' }),
+      });
+      assert.equal((await rList.json()).items.length, 1);
+    } finally {
+      managedQuota.dispose();
+      await new Promise(resolve => srv167.close(resolve));
+    }
+
+    console.log('[PASS] agy-capsule v1.6.3 - v1.6.7 parity suite (quota scheduler, tooltips, calendar, gallery, crop, z-index, UI v23) verified');
   }
 } finally {
   rmSync(TMP_ROOT, { recursive: true, force: true });

@@ -11,7 +11,16 @@ export function createPetImageStore(directory = resolveCapsuleDataDir()) {
   const stores = Object.fromEntries(PET_STATES.map(state => [state, createWallpaperStore(directory, 'pet-' + state, PET_IMAGE_MAX_BYTES)]));
   return {
     read(state) { return stores[state]?.read() ?? null; },
-    save(state, dataUrl) { return stores[state] ? stores[state].save(dataUrl) : { error: 'state' }; },
+    save(state, dataUrl) {
+      if (!stores[state]) return { error: 'state' };
+      const res = stores[state].save(dataUrl);
+      if (res?.ok && res.item?.id) {
+        for (const item of stores[state].list()) {
+          if (item.id !== res.item.id) stores[state].remove(item.id);
+        }
+      }
+      return res;
+    },
     remove(state) { stores[state]?.remove(); },
     present() { return PET_STATES.filter(state => stores[state].read()); },
     pathOf(state) { return join(directory, 'pet-' + state); },
@@ -34,7 +43,7 @@ export function buildPetView({ prefs = {}, presentation, images = {} }) {
 export const petSignature = view => createHash('sha256').update(JSON.stringify(view)).digest('hex').slice(0, 16);
 
 export const INPUT_PET_CSS = `
-:host{all:initial;position:absolute;z-index:6;display:block;pointer-events:none}
+:host{all:initial;position:absolute;z-index:0;display:block;pointer-events:none}
 .pet{position:relative;width:100%;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pet svg{display:block;width:100%;height:auto;overflow:visible;image-rendering:pixelated}
 .pet.dark svg{filter:drop-shadow(0 0 1px rgba(255,255,255,.55))}

@@ -9,6 +9,7 @@ import {
   resolveAntigravityDevToolsPortFile,
   resolvePackageRoot,
 } from './paths.mjs';
+import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
 
 const QUOTA_CACHE_TTL_MS = 5_000;
 const FRESH_MS = 45_000;
@@ -495,6 +496,7 @@ export function createQuotaProvider(
   nowFn = Date.now,
   deps = {}
 ) {
+  const managed = deps.managed === true;
   const maxStaleMs = Math.max(60, Number(config.quotaStaleLimitSec) || 180) * 1000;
   const cliIntervalMs = Math.max(30, Number(config.agyCliQuotaIntervalSec) || 60) * 1000;
   const fetchCdp = deps.fetchCdp || fetchAntigravityCdpQuotaDetailed;
@@ -525,7 +527,19 @@ export function createQuotaProvider(
   let cliAuthBackoffUntilMs = 0;
   let inFlight = null;
   let lastCdpStatus = 'init';
-  let lastResolved = { groups: [], source: 'none', at: 0, stale: false, reason: '', expiredAt: 0, accountLabel: '', cooldownAccounts: [] };
+  let lastActiveAccount = null;
+  let lastResolved = {
+    groups: [],
+    source: 'none',
+    at: 0,
+    stale: false,
+    paused: false,
+    pausedUntil: 0,
+    reason: '',
+    expiredAt: 0,
+    accountLabel: '',
+    cooldownAccounts: [],
+  };
 
   function persistEntries() {
     try {
@@ -535,8 +549,11 @@ export function createQuotaProvider(
     } catch {}
   }
 
-  async function refresh(activeAccount = null) {
+  async function refresh(activeAccount = null, { forceCli = false } = {}) {
     const now = nowFn();
+    let anySuccess = false;
+    let rateLimited = false;
+
     if (config.quotaUrl) {
       try {
         const headers = { Accept: 'application/json' };
@@ -548,10 +565,20 @@ export function createQuotaProvider(
             entries.set('http', { groups, at: now, source: 'http', emailHash: '' });
             persistEntries();
             lastFetchMs = now;
-            return;
+            return { ok: true };
+          }
+        } else {
+          let body = null;
+          try { body = await res.json(); } catch {}
+          if (classifyQuotaFailure({ status: res.status, body }) === 'rate_limited') {
+            lastFetchMs = now;
+            return { ok: false, kind: 'rate_limited' };
           }
         }
-      } catch {
+      } catch (err) {
+        if (classifyQuotaFailure({ error: err }) === 'rate_limited') {
+          rateLimited = true;
+        }
         // Fall through to Antigravity bridge.
       }
     }
@@ -569,13 +596,15 @@ export function createQuotaProvider(
           emailHash: cdpRes.emailHash || '',
         });
         persistEntries();
+        anySuccess = true;
       }
     }
 
     if (config.enableAgyCliQuotaBridge !== false) {
       const cdpSatisfied = Boolean(cdpRes?.groups?.length) &&
         (!activeAccount?.emailHash || cdpRes.emailHash === activeAccount.emailHash);
-      if (!cdpSatisfied && now >= cliAuthBackoffUntilMs && (lastCliFetchMs === 0 || now - lastCliFetchMs >= cliIntervalMs)) {
+      const cliDue = forceCli || (now >= cliAuthBackoffUntilMs && (lastCliFetchMs === 0 || now - lastCliFetchMs >= cliIntervalMs));
+      if (!cdpSatisfied && cliDue) {
         const cliRes = await fetchCli();
         const fetchedAt = nowFn();
         lastCliFetchMs = fetchedAt;
@@ -592,11 +621,31 @@ export function createQuotaProvider(
             emailHash: cliRes.emailHash || '',
           });
           persistEntries();
+          anySuccess = true;
+        }
+      } else if (!cdpSatisfied && !forceCli && lastCliFetchMs > 0 && now - lastCliFetchMs < cliIntervalMs) {
+        for (const [k, v] of entries) {
+          if (k.startsWith('cli:') && now - v.at < Math.max(cliIntervalMs + 30_000, maxStaleMs)) {
+            if (!activeAccount?.emailHash || v.emailHash === activeAccount.emailHash) {
+              anySuccess = true;
+              break;
+            }
+          }
         }
       }
     }
-    lastFetchMs = now;
+
+    lastFetchMs = nowFn();
+    if (anySuccess) return { ok: true };
+    return { ok: false, kind: rateLimited ? 'rate_limited' : 'transient' };
   }
+
+  const scheduler = createQuotaScheduler({
+    fetcher: ({ reason, force }) => refresh(lastActiveAccount, { forceCli: force && reason === 'manual' }),
+    initialActive: false,
+    now: nowFn,
+    ...(deps.schedulerOptions || {}),
+  });
 
   return {
     async getQuota(context = null) {
@@ -611,8 +660,14 @@ export function createQuotaProvider(
         exhaustions = [],
       } = opts;
 
+      lastActiveAccount = activeAccount;
       const now = nowFn();
-      if (now - lastFetchMs >= QUOTA_CACHE_TTL_MS && !inFlight) {
+      if (managed) {
+        const st = scheduler.getState();
+        if (lastFetchMs === 0 && !st.paused && !st.inFlight) {
+          await scheduler.refreshNow({ reason: 'init', force: true });
+        }
+      } else if (now - lastFetchMs >= QUOTA_CACHE_TTL_MS && !inFlight) {
         inFlight = refresh(activeAccount).finally(() => { inFlight = null; });
         const hasAnyFresh = [...entries.values()].some(e => now - e.at < maxStaleMs);
         if (!hasAnyFresh || lastFetchMs === 0) await inFlight;
@@ -750,11 +805,17 @@ export function createQuotaProvider(
         });
       }
 
+      const schedState = scheduler.getState();
+      const paused = Boolean(schedState.paused);
+      if (paused && groups.length > 0) stale = true;
+
       lastResolved = {
         groups,
         source,
         at,
         stale,
+        paused,
+        pausedUntil: schedState.pausedUntil || 0,
         reason: groups.length > 0 ? '' : reason,
         expiredAt,
         accountLabel: activeAccount?.displayName || '',
@@ -763,7 +824,31 @@ export function createQuotaProvider(
       return lastResolved;
     },
     peekCached() {
-      return lastResolved;
+      const schedState = scheduler.getState();
+      return {
+        ...lastResolved,
+        paused: Boolean(schedState.paused),
+        pausedUntil: schedState.pausedUntil || 0,
+      };
+    },
+    setActive(active) {
+      scheduler.setActive(active);
+    },
+    notifyCompletion() {
+      scheduler.notifyCompletion();
+    },
+    requestManualRefresh() {
+      if (managed) {
+        scheduler.requestManualRefresh();
+      } else {
+        void refresh(lastActiveAccount, { forceCli: true });
+      }
+    },
+    getSchedulerState() {
+      return scheduler.getState();
+    },
+    dispose() {
+      scheduler.dispose();
     },
   };
 }

@@ -2,10 +2,10 @@
   "agyCapsule": {
     "repo": "Lumidarin/agy-capsule",
     "branch": "main",
-    "syncedTag": "v1.6.2",
-    "syncedSha": "f4360421bfefa45292e1103b43c6065b25952c6e",
-    "syncedDate": "2026-11-30T15:04:50Z",
-    "note": "Synced through v1.6.2 + PR #33 (f4360421; dismissCdpNotice for Antigravity IDE Code F1 banner is IDE-only and N/A to T3 Code)"
+    "syncedTag": "v1.6.7",
+    "syncedSha": "f3d8fad5fca23be3063929ae33df6750c0409878",
+    "syncedDate": "2026-12-04T04:12:01Z",
+    "note": "Synced through v1.6.7 (v1.6.3-v1.6.7: custom usage floating tooltips & delay toggle, calendar date picker & full-year range label, unified quota_scheduler with activity gating/backoff/manual recovery, launch panel wallpaper gallery + H5 live wallpapers + 4-corner layout/arrangement/style/header/edge + pan-zoom crop modal + usage tuck-in + model share bar style + slash-menu z-index/DOM-order fix)"
   },
   "effortSlider": {
     "repo": "LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider",

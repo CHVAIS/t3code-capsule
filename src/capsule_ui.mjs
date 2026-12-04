@@ -14,7 +14,7 @@ import { TIMELINE_CSS, createTimelineRuntime } from './conversation_timeline.mjs
 import { LAUNCH_PANEL_CSS, createLaunchPanelRuntime } from './launch_panel.mjs';
 import { INPUT_PET_CSS, PET_SPRITE_SVG, createInputPetRuntime } from './input_pet.mjs';
 
-export const UI_VERSION = 22;
+export const UI_VERSION = 23;
 
 export const THEME_ACCENTS = Object.freeze({
   blue: '#3b82f6',
@@ -519,7 +519,8 @@ export function buildPresentationCode() {
         accountLabel: q.accountLabel || '',
         cooldownAccounts: Array.isArray(q.cooldownAccounts) ? q.cooldownAccounts : [],
         quotaIndicator: prefs.quotaIndicator === 'bar' ? 'bar' : 'ring',
-        quotaStale: q.stale ? t.stale + ' ' + new Date(q.at).toLocaleTimeString([], { hour12: false }) : '',
+        quotaPaused: Boolean(q.paused),
+        quotaStale: quotaStaleNote((q.stale || q.paused) && q.at > 0 ? q.at : null, prefs, q.paused === true),
         prefs,
       };
     }
@@ -559,7 +560,22 @@ export function buildPresentationCode() {
       return FONT_STACKS[prefs.fontFamily] || FONT_STACKS.sourceHan;
     }
 
-    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, formatLabel, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, alertView, turnPres, computeView, resolveFontStack, THEME_ACCENTS };
+    function quotaStaleNote(at, prefs = {}, paused = false) {
+      const lang = prefs?.language || 'en';
+      const hasAt = Number.isFinite(at) && at > 0;
+      const timePart = hasAt
+        ? (lang.startsWith('zh') ? '上次更新 ' : 'Last updated ') + new Date(at).toLocaleTimeString(lang, { hour12: false })
+        : '';
+      if (paused) {
+        const pausedText = lang === 'zh-TW' ? '已暫停 · 點擊重試'
+          : lang.startsWith('zh') ? '已暂停 · 点击重试'
+          : 'Paused · click to retry';
+        return timePart ? pausedText + ' · ' + timePart : pausedText;
+      }
+      return timePart;
+    }
+
+    globalThis.__t3CapsuleUI = { DICT, fmtTokens, fmtReset, formatLabel, quotaColor, makeRingSvg, escapeHtml, formatGroupTitle, quotaStaleNote, alertView, turnPres, computeView, resolveFontStack, THEME_ACCENTS };
   })();`;
 }
 
@@ -578,6 +594,7 @@ export function createNodePresentation() {
     },
     formatTokens: ui.fmtTokens,
     escapeHtml: ui.escapeHtml,
+    quotaStaleNote: ui.quotaStaleNote,
   };
   return cachedNodePresentation;
 }
@@ -1011,6 +1028,14 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
 
     let currentPrefs = {};
     let currentBridgePort = 47831;
+    let manualQuotaRefreshSeq = 0;
+    const isPageActive = () => !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+    const triggerManualQuotaRefresh = () => {
+      manualQuotaRefreshSeq += 1;
+      if (currentBridgePort > 0) {
+        fetch('http://127.0.0.1:' + currentBridgePort + '/api/quota/refresh', { method: 'POST' }).catch(() => {});
+      }
+    };
     let pendingSettingsPatch = {};
     let latestUsage = null;
     let latestPayload = null;
@@ -1422,6 +1447,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
       }
       const order = { '5h': 0, weekly: 1 };
       if (!v.groups.length) {
+        if (v.quotaPaused && v.quotaStale) {
+          html += '<div class="dk-q-note" data-quota-retry="1" style="cursor:pointer;text-decoration:underline">' + ui.escapeHtml(v.quotaStale) + '</div>';
+        }
         let msg = v.t.noQuota;
         if (v.quotaReason === 'account-mismatch') msg = v.t.noQuotaMismatch;
         else if (v.quotaReason === 'cli-unauthenticated') {
@@ -1460,7 +1488,11 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
           html += '</div>';
         }
-        if (v.quotaStale) html += '<div class="dk-q-note">' + ui.escapeHtml(v.quotaStale) + '</div>';
+        if (v.quotaStale) {
+          html += v.quotaPaused
+            ? '<div class="dk-q-note" data-quota-retry="1" style="cursor:pointer;text-decoration:underline">' + ui.escapeHtml(v.quotaStale) + '</div>'
+            : '<div class="dk-q-note">' + ui.escapeHtml(v.quotaStale) + '</div>';
+        }
       }
       if (v.cooldownAccounts.length > 0) {
         html += '<div class="dk-q-cooldown"><div class="dk-q-cooldown-hdr">' + ui.escapeHtml(v.t.cooldownTitle) + '</div>';
@@ -1820,6 +1852,9 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         grp.addEventListener('mouseleave', () => layout());
         btn.addEventListener('click', e => {
           e.stopPropagation();
+          if (grp.dataset.el === 'grpQuota') {
+            try { triggerManualQuotaRefresh(); } catch {}
+          }
           const wasPinned = pinned === grp;
           closePinned();
           if (!wasPinned) {
@@ -1830,6 +1865,15 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           }
         });
       }
+
+      const onStripClick = e => {
+        const retryEl = e.target?.closest?.('[data-quota-retry]');
+        if (retryEl) {
+          e.stopPropagation();
+          triggerManualQuotaRefresh();
+        }
+      };
+      strip.addEventListener('click', onStripClick);
 
       const onDocClick = e => {
         if (pinned && !shadow.contains(e.composedPath()[0])) closePinned();
@@ -1842,6 +1886,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
         if (strip._queueTickTimer) { clearInterval(strip._queueTickTimer); strip._queueTickTimer = 0; }
         strip._modelPickerHost?.dispose?.();
         strip._modelPickerHost = null;
+        strip.removeEventListener('click', onStripClick);
         document.removeEventListener('click', onDocClick);
         document.removeEventListener('keydown', onKeyDown);
       };
@@ -1989,6 +2034,7 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           onSelectModel(instanceId, modelSlug, options) {
             applyModelChange(null, instanceId, modelSlug, options);
           },
+          onManualQuotaRefresh: triggerManualQuotaRefresh,
           onViewChange(v) {
             currentRightView = v;
             if (v === 'stats' && latestUsage) sidebarInstance?.updateUsage(latestUsage);
@@ -2466,6 +2512,8 @@ export function buildRuntimeBundle(ownerTs = Date.now()) {
           owner: OWNER,
           version: VERSION,
           pathname: location.pathname,
+          pageActive: isPageActive(),
+          manualQuotaRefreshSeq,
           threadId: primary?.threadId || extractRouteThreadId(),
           sideThreadId: sideComp?.threadId || '',
           hasFooter: composers.length > 0,

@@ -58,6 +58,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   showConversationUsage: false,
   showUsageActivity: true,
   showModelUsage: true,
+  usageTooltipDelay: false,
   usageScope: 't3',
   themeColor: 'blue',
   customBubbleColorEnabled: false,
@@ -78,17 +79,23 @@ export const DEFAULT_CONFIG = Object.freeze({
   effortMotion: 'fast',
   effortTicks: 'highlight',
   launchPanel: false,
-  launchLayout: 'side',
+  launchLayout: 'bottom-right',
+  launchArrangement: 'horizontal-fill',
+  launchStyle: 'split',
+  launchHeaderStyle: 'poster',
+  launchImageEdge: 'crisp',
   launchWallpaper: 'none',
   launchShowQuota: true,
   launchShowUsage: true,
   launchShowHeatmap: true,
   launchShowModels: true,
+  launchModelsStyle: 'vertical',
   launchPanelWidth: 780,
   launchPanelHeight: 0,
-  launchImageWidth: 40,
-  launchImageFade: 42,
+  launchInfoWidth: 60,
+  launchFocusX: 50,
   launchFocusY: 20,
+  launchImageZoom: 100,
   launchGreeting: '',
   inputPet: false,
   inputPetKind: 'sprite',
@@ -142,8 +149,12 @@ const CONFIG_CHOICES = Object.freeze({
   orchestratorIcon: ['prism', 'gravity', 'semicircle', 'none'],
   effortMotion: ['fast', 'full'],
   effortTicks: ['highlight', 'dim', 'hidden'],
-  launchLayout: ['side', 'overlay'],
-  launchWallpaper: ['none', 'custom'],
+  launchLayout: ['top-left', 'bottom-left', 'top-right', 'bottom-right'],
+  launchArrangement: ['vertical', 'horizontal-compact', 'horizontal-fill'],
+  launchStyle: ['glass', 'dock', 'split'],
+  launchHeaderStyle: ['poster', 'poster-bottom', 'pill'],
+  launchImageEdge: ['crisp', 'frame'],
+  launchModelsStyle: ['vertical', 'horizontal'],
   inputPetKind: ['sprite', 'custom'],
 });
 
@@ -175,6 +186,7 @@ const CONFIG_BOOLEANS = Object.freeze([
   'showConversationUsage',
   'showUsageActivity',
   'showModelUsage',
+  'usageTooltipDelay',
   'customBubbleColorEnabled',
   'modelEffortPicker',
   'hideModelTags',
@@ -203,11 +215,12 @@ const CONFIG_INTEGERS = Object.freeze({
   autoCompactThresholdPct: [50, 95],
   autoCompactThresholdK: [0, 2000],
   rightSidebarWidth: [260, 620],
-  launchPanelWidth: [560, 960],
-  launchPanelHeight: [0, 640],
-  launchImageWidth: [28, 52],
-  launchImageFade: [0, 100],
+  launchPanelWidth: [560, 1440],
+  launchPanelHeight: [0, 960],
+  launchInfoWidth: [18, 76],
+  launchFocusX: [0, 100],
   launchFocusY: [0, 100],
+  launchImageZoom: [100, 300],
   inputPetSize: [40, 112],
   quotaStaleLimitSec: [60, 3600],
   agyCliQuotaIntervalSec: [30, 600],
@@ -236,7 +249,6 @@ export function validateConfigPatch(raw = {}) {
   if (typeof aliased.customFont === 'string' && typeof aliased.customLatinFont !== 'string') {
     aliased.customLatinFont = aliased.customFont;
   }
-  if (aliased.launchLayout === 'stacked') aliased.launchLayout = 'overlay';
   const out = {};
   for (const [key, allowed] of Object.entries(CONFIG_CHOICES)) {
     if (allowed.includes(aliased[key])) out[key] = aliased[key];
@@ -258,6 +270,12 @@ export function validateConfigPatch(raw = {}) {
   }
   if (typeof aliased.launchGreeting === 'string') {
     out.launchGreeting = cleanGreeting(aliased.launchGreeting);
+  }
+  if (typeof aliased.launchWallpaper === 'string') {
+    const wp = aliased.launchWallpaper.trim();
+    if (wp === 'none' || wp === 'custom' || /^wp-[a-z0-9_-]{1,56}$/i.test(wp)) {
+      out.launchWallpaper = wp;
+    }
   }
   if (Array.isArray(aliased.hiddenModels)) {
     const seen = new Set();

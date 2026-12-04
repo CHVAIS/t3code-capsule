@@ -55,15 +55,15 @@ const SAFE_UI_PATCH_KEYS = new Set([
   'autoCompactEnabled', 'autoCompactThresholdPct', 'autoCompactThresholdK',
   'showRightSidebar', 'rightSidebarWidth', 'showSideChatCapsules', 'showTimeline', 'showWeeklyInCompact',
   'showRequestMetrics', 'showAvgTps', 'showTurnMetrics', 'showCompactionCount', 'showConversationUsage',
-  'showUsageActivity', 'showModelUsage', 'usageScope',
+  'showUsageActivity', 'showModelUsage', 'usageTooltipDelay', 'usageScope',
   'themeColor', 'customBubbleColorEnabled', 'showModelDots',
   'modelEffortPicker', 'hideModelTags', 'hideDefaultEffort', 'customizeModelList', 'hiddenModels', 'showEffortBar',
   'effortTheme', 'geminiTheme', 'claudeTheme', 'codexTheme',
   'orchestratorMode', 'orchestrator3dStyle', 'orchestratorIcon',
   'effortMotion', 'effortTicks', 'theme', 'motion', 'ticks',
-  'launchPanel', 'launchLayout', 'launchWallpaper',
-  'launchShowQuota', 'launchShowUsage', 'launchShowHeatmap', 'launchShowModels',
-  'launchPanelWidth', 'launchPanelHeight', 'launchImageWidth', 'launchImageFade', 'launchFocusY', 'launchGreeting',
+  'launchPanel', 'launchLayout', 'launchArrangement', 'launchStyle', 'launchHeaderStyle', 'launchImageEdge',
+  'launchWallpaper', 'launchShowQuota', 'launchShowUsage', 'launchShowHeatmap', 'launchShowModels',
+  'launchModelsStyle', 'launchPanelWidth', 'launchPanelHeight', 'launchInfoWidth', 'launchFocusX', 'launchFocusY', 'launchImageZoom', 'launchGreeting',
   'inputPet', 'inputPetKind', 'inputPetSize', 'inputPetImages', 'showDesktopPet',
 ]);
 
@@ -92,6 +92,7 @@ class CdpPageClient {
     this.lastUsageSig = '';
     this.lastBubbleSig = '';
     this.lastTimelineSig = '';
+    this.lastManualQuotaRefreshSeq = 0;
     this.closed = false;
   }
 
@@ -257,6 +258,7 @@ export function startHttpBridge({
   port = 47831,
   getStatus,
   getQuota,
+  onQuotaRefresh = null,
   getSettings = () => ({}),
   saveSettings = null,
   getUsage = null,
@@ -289,6 +291,13 @@ export function startHttpBridge({
       const cached = getQuota();
       res.end(JSON.stringify(toT3HttpQuotaResponse(cached?.groups || [])));
       return;
+    }
+    if (url.pathname === '/api/quota/refresh' && typeof onQuotaRefresh === 'function') {
+      if (req.method === 'POST') {
+        try { onQuotaRefresh(); } catch {}
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
     }
     if (url.pathname === '/api/status') {
       res.end(JSON.stringify({
@@ -333,7 +342,7 @@ export function startHttpBridge({
     if (url.pathname === '/api/launch-wallpaper' && typeof onLaunchWallpaper === 'function') {
       if (req.method === 'POST') {
         try {
-          const body = await readJsonBody(req, 10 * 1024 * 1024);
+          const body = await readJsonBody(req, 22 * 1024 * 1024);
           const result = await onLaunchWallpaper(body);
           if (result?.error) res.statusCode = 400;
           res.end(JSON.stringify(result));
@@ -613,8 +622,9 @@ export async function runInjector(argv = process.argv.slice(2)) {
   const agyPortFile = resolveAntigravityDevToolsPortFile();
   const ownerTs = Date.now();
   const bundle = buildRuntimeBundle(ownerTs);
-  const quotaProvider = createQuotaProvider(config, agyPortFile);
+  const quotaProvider = createQuotaProvider(config, agyPortFile, undefined, Date.now, { managed: true });
   const autoCompact = createAutoCompactController();
+  const threadTurnState = new Map();
   const clients = new Map();
   let activeNativeIds = [];
   const dataDir = resolveCapsuleDataDir(rootDir);
@@ -873,30 +883,103 @@ export async function runInjector(argv = process.argv.slice(2)) {
 
   maybeAutoRepairWindowsShortcuts();
 
+  const resolveActiveWallpaperId = (cfg = config) => {
+    const wpId = cfg?.launchWallpaper;
+    if (!wpId || wpId === 'none') return 'none';
+    const entry = wallpaperStore.read(wpId);
+    return entry?.id || 'none';
+  };
+  const publicSettingsPayload = (cfg = config) => sanitizePublicSettings({
+    ...cfg,
+    launchWallpaper: resolveActiveWallpaperId(cfg),
+    inputPetImages: petImageStore.present(),
+  });
+  const invalidateClientPayloads = () => {
+    for (const c of clients.values()) c.lastPayload = '';
+  };
+  const observeThreadTurnCompletion = (tid, telemetry) => {
+    if (!tid || !telemetry) return;
+    const running = Boolean(telemetry.isRunning || telemetry.turnSpeed?.hasActiveStep);
+    const completedAtMs = Number(telemetry.speedCompletedAtMs || telemetry.turnSpeed?.completedAtMs || 0);
+    const prev = threadTurnState.get(tid);
+    if (prev && ((prev.running && !running) || (!running && completedAtMs > prev.completedAtMs))) {
+      quotaProvider.notifyCompletion();
+    }
+    if (threadTurnState.size > 64 && !threadTurnState.has(tid)) threadTurnState.clear();
+    threadTurnState.set(tid, { running, completedAtMs });
+  };
+
   const bridge = config.httpBridgePort > 0
     ? startHttpBridge({
         port: config.httpBridgePort,
         getStatus: () => lastSummary,
         getQuota: () => quotaProvider.peekCached(),
-        getSettings: () => sanitizePublicSettings({
-          ...config,
-          launchWallpaper: wallpaperStore.read() ? 'custom' : 'none',
-          inputPetImages: petImageStore.present(),
-        }),
+        onQuotaRefresh: () => quotaProvider.requestManualRefresh(),
+        getSettings: () => publicSettingsPayload(config),
         saveSettings: applySettingsPatch,
         getUsage: scope => usageHistory.read({ scope: scope || config.usageScope }),
-        onLaunchWallpaper: body => {
-          if (body?.remove) {
-            wallpaperStore.remove();
-            config = saveConfig({ launchWallpaper: 'none' }, rootDir);
-            for (const c of clients.values()) c.lastPayload = '';
-            return { ok: true, launchWallpaper: 'none' };
+        onLaunchWallpaper: (body = {}) => {
+          const action = body?.action || (body?.read === true ? 'read' : body?.remove === true ? 'remove' : 'add');
+          if (action === 'list') {
+            return { items: wallpaperStore.list(), activeId: resolveActiveWallpaperId(config) };
           }
-          const res = wallpaperStore.save(body?.dataUrl);
-          if (res?.error) return res;
-          config = saveConfig({ launchWallpaper: 'custom' }, rootDir);
-          for (const c of clients.values()) c.lastPayload = '';
-          return { ok: true, launchWallpaper: 'custom' };
+          if (action === 'read') {
+            const id = typeof body?.id === 'string' && body.id ? body.id : config.launchWallpaper;
+            const file = wallpaperStore.read(id);
+            return {
+              id: file?.id || '',
+              key: file?.key || '',
+              kind: file?.kind || '',
+              dataUrl: file?.dataUrl || '',
+              focusX: file?.focusX ?? 50,
+              focusY: file?.focusY ?? 20,
+              zoom: file?.zoom ?? 100,
+            };
+          }
+          if (action === 'select') {
+            const id = typeof body?.id === 'string' ? body.id : 'none';
+            if (id === 'none') {
+              config = saveConfig({ launchWallpaper: 'none' }, rootDir);
+              invalidateClientPayloads();
+              return { ...publicSettingsPayload(config), items: wallpaperStore.list() };
+            }
+            const file = wallpaperStore.read(id);
+            if (!file) return { error: 'not_found' };
+            config = saveConfig({ launchWallpaper: file.id, launchFocusX: file.focusX, launchFocusY: file.focusY, launchImageZoom: file.zoom }, rootDir);
+            invalidateClientPayloads();
+            return { ...publicSettingsPayload(config), items: wallpaperStore.list() };
+          }
+          if (action === 'crop') {
+            const id = typeof body?.id === 'string' && body.id ? body.id : resolveActiveWallpaperId(config);
+            const focusX = Number.isFinite(Number(body?.focusX)) ? Math.round(Number(body.focusX)) : config.launchFocusX;
+            const focusY = Number.isFinite(Number(body?.focusY)) ? Math.round(Number(body.focusY)) : config.launchFocusY;
+            const zoom = Number.isFinite(Number(body?.zoom)) ? Math.round(Number(body.zoom)) : config.launchImageZoom;
+            if (id && id !== 'none') wallpaperStore.updateMeta(id, { focusX, focusY, zoom });
+            if (id === resolveActiveWallpaperId(config)) {
+              config = saveConfig({ launchFocusX: focusX, launchFocusY: focusY, launchImageZoom: zoom }, rootDir);
+              invalidateClientPayloads();
+            }
+            return { ...publicSettingsPayload(config), items: wallpaperStore.list() };
+          }
+          if (action === 'remove') {
+            const id = typeof body?.id === 'string' && body.id ? body.id : undefined;
+            const currentId = resolveActiveWallpaperId(config);
+            const res = wallpaperStore.remove(id);
+            if (!id || currentId === id || config.launchWallpaper === 'custom') {
+              const fallback = res.items[0];
+              config = fallback
+                ? saveConfig({ launchWallpaper: fallback.id, launchFocusX: fallback.focusX, launchFocusY: fallback.focusY, launchImageZoom: fallback.zoom }, rootDir)
+                : saveConfig({ launchWallpaper: 'none' }, rootDir);
+              invalidateClientPayloads();
+            }
+            return { ...publicSettingsPayload(config), items: res.items };
+          }
+          const res = wallpaperStore.add({ dataUrl: body?.dataUrl, html: body?.html, name: body?.name, thumb: body?.thumb });
+          if (res?.error) return { error: res.error };
+          const item = res.item;
+          config = saveConfig({ launchWallpaper: item.id, launchFocusX: item.focusX, launchFocusY: item.focusY, launchImageZoom: item.zoom }, rootDir);
+          invalidateClientPayloads();
+          return { ...publicSettingsPayload(config), item, items: wallpaperStore.list() };
         },
         onPetImage: body => {
           const st = String(body?.state || '');
@@ -966,6 +1049,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
       lastSummary.pages = pages.length;
 
       if (status !== 'ok') {
+        quotaProvider.setActive(false);
         t3PortFile = resolveT3DevToolsPortFile();
         maybeAutoRepairWindowsShortcuts();
         maybeEnsureWindowsT3();
@@ -980,6 +1064,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (!activeIds.has(id) || c.closed) { c.close(); clients.delete(id); }
       }
 
+      let anyPageActive = false;
       for (const page of pages) {
         let client = clients.get(page.id);
         if (!client) {
@@ -1000,7 +1085,15 @@ export async function runInjector(argv = process.argv.slice(2)) {
           client.lastUsageSig = '';
           client.lastBubbleSig = '';
           client.lastTimelineSig = '';
+          client.lastManualQuotaRefreshSeq = 0;
           state = await client.evalValue(`globalThis.__t3CapsuleDeck?.readState()??null`);
+        }
+
+        if (state?.pageActive === true) anyPageActive = true;
+        const refreshSeq = Number(state?.manualQuotaRefreshSeq) || 0;
+        if (refreshSeq > (client.lastManualQuotaRefreshSeq || 0)) {
+          client.lastManualQuotaRefreshSeq = refreshSeq;
+          quotaProvider.requestManualRefresh();
         }
 
         if (state?.hasPendingSettings) {
@@ -1056,6 +1149,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
         if (composers.length) {
           for (const comp of composers) {
             const telemetry = inspectThread(comp.threadId, userDataDir, comp.modelSelection);
+            observeThreadTurnCompletion(telemetry.threadId, telemetry);
             if (telemetry.threadId) seenNative.push(telemetry.threadId);
             const quota = await quotaProvider.getQuota({
               nativeAccounts: comp.nativeLimits,
@@ -1114,6 +1208,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
         } else {
           const telemetry = inspectThread(state.threadId, userDataDir, state.modelSelection);
+          observeThreadTurnCompletion(telemetry.threadId, telemetry);
           const quota = await quotaProvider.getQuota({
             nativeAccounts: state.nativeLimits,
             activeAccount: telemetry.activeAccount,
@@ -1134,9 +1229,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
         }
         if (seenNative.length) activeNativeIds = seenNative;
 
-        const freshPrefs = sanitizePublicSettings(config);
-        freshPrefs.launchWallpaper = wallpaperStore.read() ? 'custom' : 'none';
-        freshPrefs.inputPetImages = petImageStore.present();
+        const freshPrefs = publicSettingsPayload(config);
         const primaryOut = primarySlot || Object.values(slots)[0] || null;
         if (primaryOut) {
           primaryOut.desktopPetSupported = desktopPetSupported;
@@ -1224,7 +1317,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
           const cachedLaunchUsage = wantLpUsage ? usageHistory.peekCached(config.usageScope) : null;
           const lpUsage = cachedLaunchUsage?.ready ? cachedLaunchUsage : null;
-          const wp = freshPrefs.launchWallpaper === 'custom' ? wallpaperStore.read() : null;
+          const wp = freshPrefs.launchWallpaper && freshPrefs.launchWallpaper !== 'none' ? wallpaperStore.read(freshPrefs.launchWallpaper) : null;
           const wpKey = wp?.key || '';
           const lpView = buildLaunchView({
             prefs: freshPrefs,
@@ -1294,6 +1387,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
           }
         }
       }
+      quotaProvider.setActive(anyPageActive);
       desktopPet?.sync();
     } catch (err) {
       // Never let one bad tick (SQLite busy at boot, CDP hiccup, etc.) become an
@@ -1314,6 +1408,7 @@ export async function runInjector(argv = process.argv.slice(2)) {
     stopped = true;
     clearInterval(timer);
     if (petTimer) clearInterval(petTimer);
+    quotaProvider.dispose();
     desktopPet?.stop();
     for (const c of clients.values()) {
       try { await c.evalValue(`globalThis.__t3CapsuleDeck?.dispose?.()`); } catch {}
